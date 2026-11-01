@@ -1,0 +1,63 @@
+# 한국 IPO 첫날 수익률 ML 복제연구
+
+Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machine learning analyses"의 예측 방법을 KOSPI·KOSDAQ 신규상장에 적용한다.
+
+## 연구 범위
+
+- 표본 기간: 2010~2025년
+- 시장: KOSPI, KOSDAQ
+- 리츠와 DR: 제외
+- SPAC: 표본에서 별도 표시
+- 데이터 원천: 38커뮤니케이션, KIND, OpenDART API, pykrx
+- 제도 구간: 2023-06-26부터 상장일 가격제한폭 60~400% 적용
+
+## 원논문에서 확인한 기준
+
+- IPO 원자료는 1985~2016년 4,980건이다. 재무자료 확보를 위해 IPO 전 최소 1년의 Compustat 자료가 필요하며, 예측 분석은 2000~2016년을 대상으로 한다.
+- 예측변수는 선행 연구에 기반한 16개 established 변수와 847개 accounting 변수로 구성된다.
+- 논문은 6개 머신러닝 알고리즘을 비교하며 XGBoost가 가장 효과적이라고 보고한다. 방법 절에는 OLS/GLM 기준모형도 등장하므로, 연구 개요의 7개 모델은 기준모형을 포함한 수일 수 있다. 나머지 알고리즘 이름과 정확한 비교표는 원문 확인 전까지 임의로 채우지 않는다.
+- 예측은 rolling-window 방식이다. 분류 성능은 AUC, 회귀 성능은 R-squared를 주요 지표로 사용한다.
+
+## 데이터 수집 규칙
+
+- 모든 HTTP 요청은 `ipo_ml.cache.CachedHttpClient`를 사용한다. `data/raw/{source}/`의 캐시를 먼저 확인하며, 캐시가 있으면 다시 요청하지 않는다.
+- 캐시 미스 요청은 최소 1초 간격으로 실행한다. 기본 요청·캐시 로그는 `data/logs/http_requests.jsonl`에 기록한다.
+- 출처에서 값을 찾지 못하면 `ipo_ml.missing.missing_value`를 사용해 NaN과 사유 로그를 남긴다. 값 추정이나 생성은 하지 않는다.
+- KIND·38커뮤니케이션 HTML은 선언된 인코딩에 따라 디코딩하고, 파서 테스트는 저장된 샘플만 사용한다.
+- API 키는 환경변수로 관리하고 `.env` 파일은 저장소에 추가하지 않는다.
+
+## 현재 구현
+
+- `ipo_ml/cache.py`: 캐시 우선 HTTP 요청, 폼 POST 인코딩, 요청 간격, 실패 응답 캐시, 민감정보를 제외한 요청 로그
+- `ipo_ml/html_tables.py`: HTML 인코딩 디코딩과 표 레이블·값 추출
+- `ipo_ml/missing.py`: NaN 반환 및 결측 사유 로그
+- `ipo_ml/price_limits.py`: 2023-06-26 가격제한제도 구간 분류
+- `ipo_ml/dart_documents.py`: OpenDART 원문(`document.xml`) 디코딩(선언과 다른 cp949 대응), 정정 전·후 대조 블록 제거, 병합 셀을 펼친 표 파싱, 최종 투자설명서의 수요예측 참여내역·요약재무정보 추출. 샘플은 `data/raw/sample/dart_document_{접수번호}.zip`(2010·2011·2013·2018·2024년 최종 [기재정정]투자설명서)
+- `notebooks/01_validate_ipo_master.ipynb`: KIND 조회를 공통 캐시 클라이언트로 연결
+
+## 로컬 환경 준비
+
+저장소에는 코드와 파서 테스트용 샘플(`data/raw/sample/`)만 올라간다. 아래 항목은 각자 로컬에서 준비한다.
+
+1. **Python 3.12 가상환경**: `ipo_ml` 패키지와 테스트는 표준 라이브러리만 사용한다. 노트북에는 `requirements.txt`의 패키지가 필요하다.
+
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+2. **OpenDART API 키**: [opendart.fss.or.kr](https://opendart.fss.or.kr)에서 각자 발급받는다. `.env.example`을 `.env`로 복사하고 `DART_API_KEY=` 뒤에 키를 넣는다. `.env`는 `.gitignore`에 포함되어 있다. 키는 커밋하거나 채팅·이슈에 붙여넣지 않는다.
+
+3. **원논문·참고 논문 PDF**: 저작권 문제로 저장소에 올리지 않는다(`*.pdf` 무시). 필요하면 각자 프로젝트 루트에 둔다.
+
+4. **수집 데이터**: `data/raw/{source}/` 캐시, `data/logs/`, `data/interim/`은 git에서 제외된다. 수집 코드를 각자 실행하면 생성된다. 캐시가 다르면 결과가 달라질 수 있으므로, 공유가 필요한 산출물은 별도로 전달한다.
+
+5. **노트북 작업 디렉터리**: 노트북은 `from ipo_ml ...`를 사용하므로 프로젝트 루트가 import 경로에 있어야 한다. VS Code에서는 설정 `jupyter.notebookFileRoot`를 `${workspaceFolder}`로 지정한다.
+
+테스트는 프로젝트 가상환경에서 실행한다.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+아직 전체 IPO 목록을 수집하거나 모델을 학습하지 않았다. 원논문의 정확한 알고리즘 목록·기준모형·변수 정의를 확인한 뒤 한국 표본용 스키마와 실험 절차를 확정한다.
