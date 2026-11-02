@@ -38,7 +38,9 @@ class KindListingTests(unittest.TestCase):
 
     def test_exclusion_rules(self) -> None:
         cases = {
-            "": replace(self.first, security_type="외국주권", nationality="홍콩"),
+            "증권구분:외국주권": replace(self.first, security_type="외국주권", nationality="홍콩"),
+            "국적:미국": replace(self.first, nationality="미국"),
+            "증권구분:부동산투자회사": replace(self.first, security_type="부동산투자회사"),
             "시장:KONEX": replace(self.first, market="KONEX"),
             "상장유형:이전상장": replace(self.first, listing_type="이전상장"),
             "SPAC": replace(self.first, name="엔에이치스펙5호", industry="금융 지원 서비스업"),

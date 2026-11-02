@@ -49,8 +49,8 @@ _NUMERIC = {"offer_price", "offer_amount_thousand_won", "listed_shares"}
 _SPAC_NAME = re.compile(r"스팩|기업인수목적|SPAC", re.IGNORECASE)
 # 이름에 스팩이 없는 SPAC(엔에이치스펙5호, 골든브릿지이안5호, 케이프이에스제4호): 금융 업종 + "N호"로 끝남
 _SERIAL_NAME = re.compile(r"\d+호$")
-# 리츠·DR·투자회사 등은 제외하고, 외국기업 원주(외국주권)는 포함한다
-_SAMPLE_SECURITIES = frozenset({"주권", "외국주권"})
+# 리츠·선박투자회사·인프라펀드·투자회사·DR·외국주권은 제외한다
+_SAMPLE_SECURITIES = frozenset({"주권"})
 _TOTAL = re.compile(r"전체\s*<em>([\d,]+)</em>\s*건")
 _TITLES = re.compile(r"fn_InitTitle\('([^']*)'")
 
@@ -90,6 +90,8 @@ class KindListing:
             return f"상장유형:{self.listing_type}"
         if self.security_type not in _SAMPLE_SECURITIES:
             return f"증권구분:{self.security_type}"
+        if self.nationality != "대한민국":
+            return f"국적:{self.nationality}"
         if self.is_spac:
             return "SPAC"
         # 지주회사 전환·주식이전 상장 등 공모 없이 신규상장으로 분류된 경우
