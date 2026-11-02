@@ -5,16 +5,36 @@ import json
 import re
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+# 캐시 키·메타데이터·로그에서 제외할 쿼리 파라미터(소문자 비교)
+SECRET_QUERY_KEYS = frozenset({"crtfc_key", "api_key", "apikey", "servicekey"})
+# 다시 요청하면 결과가 달라질 수 있는 HTTP 상태: 캐시하지 않는다
+TRANSIENT_STATUSES = frozenset({408, 425, 429})
+
+
+def is_transient_status(status: int | None) -> bool:
+    return status is None or status in TRANSIENT_STATUSES or status >= 500
+
+
+@dataclass(frozen=True)
+class BodyError:
+    """HTTP 200 응답 본문에 담긴 오류. cacheable이면 다시 요청해도 같은 결과다."""
+
+    code: str
+    cacheable: bool
+
+
+BodyCheck = Callable[[bytes], "BodyError | None"]
 
 
 @dataclass(frozen=True)
@@ -55,6 +75,8 @@ class CachedHttpClient:
         method: str = "GET",
         headers: dict[str, str] | None = None,
         data: bytes | str | Mapping[str, str] | None = None,
+        check_body: BodyCheck | None = None,
+        refresh: bool = False,
     ) -> CachedResponse:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", source):
             raise ValueError("source must contain only letters, digits, underscores, or hyphens")
@@ -70,10 +92,22 @@ class CachedHttpClient:
         else:
             request_data = data
         request_headers = dict(headers or {})
+        host = parts.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        if parts.port is not None:
+            host = f"{host}:{parts.port}"
+        endpoint = urlunsplit((parts.scheme, host, parts.path, "", ""))
+        public_query = [
+            (name, value)
+            for name, value in parse_qsl(parts.query, keep_blank_values=True)
+            if name.lower() not in SECRET_QUERY_KEYS
+        ]
+        public_url = f"{endpoint}?{urlencode(public_query)}" if public_query else endpoint
         request_key = json.dumps(
             {
                 "method": method,
-                "url": url,
+                "url": public_url,
                 "data": hashlib.sha256(request_data or b"").hexdigest(),
                 "headers": sorted(request_headers.items()),
             },
@@ -83,22 +117,15 @@ class CachedHttpClient:
         source_dir = self.cache_root / source
         body_path = source_dir / f"{cache_key}.body"
         metadata_path = source_dir / f"{cache_key}.json"
-        host = parts.hostname or ""
-        if ":" in host and not host.startswith("["):
-            host = f"[{host}]"
-        if parts.port is not None:
-            host = f"{host}:{parts.port}"
-        endpoint = urlunsplit((parts.scheme, host, parts.path, "", ""))
 
-        if metadata_path.exists():
-            return self._load_cached(metadata_path, body_path, source, endpoint)
+        if not refresh and (cached := self._load_cached(metadata_path, body_path, source, endpoint)):
+            return cached
 
-        source_dir.mkdir(parents=True, exist_ok=True)
         request = Request(url, data=request_data, headers=request_headers, method=method)
 
         with self._request_lock:
-            if metadata_path.exists():
-                return self._load_cached(metadata_path, body_path, source, endpoint)
+            if not refresh and (cached := self._load_cached(metadata_path, body_path, source, endpoint)):
+                return cached
 
             now = time.monotonic()
             if self._last_request_started is not None:
@@ -120,15 +147,29 @@ class CachedHttpClient:
             except (URLError, TimeoutError, OSError) as exc:
                 error = type(exc).__name__
 
-            if response_body is not None:
-                self._write_bytes(body_path, response_body)
-            metadata = {
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
-                "status": status,
-                "error": error,
-                "has_body": response_body is not None,
-            }
-            self._write_json(metadata_path, metadata)
+            if error is None and response_body is not None and check_body is not None:
+                body_error = check_body(response_body)
+                if body_error is not None:
+                    error = body_error.code
+                    stored = body_error.cacheable
+                else:
+                    stored = True
+            else:
+                stored = not is_transient_status(status)
+
+            if stored:
+                source_dir.mkdir(parents=True, exist_ok=True)
+                if response_body is not None:
+                    self._write_bytes(body_path, response_body)
+                metadata = {
+                    "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    "method": method,
+                    "url": public_url,
+                    "status": status,
+                    "error": error,
+                    "has_body": response_body is not None,
+                }
+                self._write_json(metadata_path, metadata)
             response = CachedResponse(response_body, status, False, error)
 
         self._write_log(source, endpoint, response)
@@ -140,20 +181,25 @@ class CachedHttpClient:
         body_path: Path,
         source: str,
         endpoint: str,
-    ) -> CachedResponse:
+    ) -> CachedResponse | None:
+        """재사용할 수 있는 캐시면 응답을, 없거나 깨졌거나 일시적 실패면 None을 반환한다."""
+        if not metadata_path.exists():
+            return None
         try:
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-            if metadata.get("has_body") and not body_path.exists():
-                raise OSError("Cached response body is missing")
             cached_body = body_path.read_bytes() if metadata.get("has_body") else None
-            response = CachedResponse(
-                body=cached_body,
-                status=metadata.get("status"),
-                cache_hit=True,
-                error=metadata.get("error"),
-            )
         except (OSError, json.JSONDecodeError):
-            response = CachedResponse(None, None, True, "CacheCorrupt")
+            return None
+        status = metadata.get("status")
+        # 이전 버전이 저장한 네트워크 오류·5xx·429 캐시는 다시 요청한다
+        if is_transient_status(status):
+            return None
+        response = CachedResponse(
+            body=cached_body,
+            status=status,
+            cache_hit=True,
+            error=metadata.get("error"),
+        )
         self._write_log(source, endpoint, response)
         return response
 

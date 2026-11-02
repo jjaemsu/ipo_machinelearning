@@ -7,9 +7,10 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 - 표본 기간: 2010~2025년
 - 시장: KOSPI, KOSDAQ
 - 리츠와 DR: 제외
-- SPAC: 표본에서 별도 표시
+- SPAC: 표본에서 제외
 - 데이터 원천: 38커뮤니케이션, KIND, OpenDART API, pykrx
-- 제도 구간: 2023-06-26부터 상장일 가격제한폭 60~400% 적용
+- 제도 구간: 2023-06-26부터 상장일 가격제한폭 60~400% 적용. 모형에 제도 변경 더미 변수를 넣는다
+- 목표변수: 첫날 수익률 = 상장일 종가(수정 전) / 확정 공모가 - 1. 마스터 테이블에는 연속값을 저장하고, 분류용 구간 라벨은 모형 단계에서 정한다
 
 ## 원논문에서 확인한 기준
 
@@ -20,7 +21,10 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 
 ## 데이터 수집 규칙
 
-- 모든 HTTP 요청은 `ipo_ml.cache.CachedHttpClient`를 사용한다. `data/raw/{source}/`의 캐시를 먼저 확인하며, 캐시가 있으면 다시 요청하지 않는다.
+- 모든 HTTP 요청은 `ipo_ml.cache.CachedHttpClient`를 사용한다. `data/raw/{source}/`의 캐시를 먼저 확인하며, 캐시가 있으면 다시 요청하지 않는다. 다시 받아야 하면 `refresh=True`를 쓴다.
+- 네트워크 오류와 408·425·429·5xx 응답은 캐시하지 않는다. 404 같은 확정 실패는 캐시한다.
+- OpenDART는 `ipo_ml.dart_api.dart_request`로 요청한다. HTTP 200 본문의 status를 검사해 013(데이터 없음)·014(파일 없음)는 오류로 캐시하고, 키 오류·요청 한도 초과(020)·점검(800) 등은 캐시하지 않는다.
+- 인증키 쿼리 파라미터(`crtfc_key` 등)는 캐시 키·메타데이터·로그에서 제외한다. 메타데이터에는 키를 뺀 URL과 메서드를 기록한다.
 - 캐시 미스 요청은 최소 1초 간격으로 실행한다. 기본 요청·캐시 로그는 `data/logs/http_requests.jsonl`에 기록한다.
 - 출처에서 값을 찾지 못하면 `ipo_ml.missing.missing_value`를 사용해 NaN과 사유 로그를 남긴다. 값 추정이나 생성은 하지 않는다.
 - KIND·38커뮤니케이션 HTML은 선언된 인코딩에 따라 디코딩하고, 파서 테스트는 저장된 샘플만 사용한다.
@@ -28,7 +32,8 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 
 ## 현재 구현
 
-- `ipo_ml/cache.py`: 캐시 우선 HTTP 요청, 폼 POST 인코딩, 요청 간격, 실패 응답 캐시, 민감정보를 제외한 요청 로그
+- `ipo_ml/cache.py`: 캐시 우선 HTTP 요청, 폼 POST 인코딩, 요청 간격, 확정 실패만 캐시, 본문 오류 검사 훅, 강제 재요청, 인증키를 제외한 캐시 키·요청 로그
+- `ipo_ml/dart_api.py`: OpenDART 요청(`.env`의 `DART_API_KEY` 사용)과 응답 본문 status 판별
 - `ipo_ml/html_tables.py`: HTML 인코딩 디코딩과 표 레이블·값 추출
 - `ipo_ml/missing.py`: NaN 반환 및 결측 사유 로그
 - `ipo_ml/price_limits.py`: 2023-06-26 가격제한제도 구간 분류
