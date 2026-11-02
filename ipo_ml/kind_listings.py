@@ -23,13 +23,14 @@ _HEADERS = {
     "Referer": "https://kind.krx.co.kr/listinvstg/listingcompany.do?method=searchListingTypeMain",
 }
 # 상장유형 01 신규상장·02 이전상장·03 재상장, 증권구분 전체. 시장은 전체로 받고 수집 후 거른다.
+# choicTypeArrStr는 추가로 표시할 열이다: 02 공모가, 03 공모금액, 05 최초상장주식수 (한 번에 3개까지 표시됨).
 _FORM = {
     "method": "searchListingTypeSub",
     "forward": "listingtype_sub",
     "currentPageSize": str(PAGE_SIZE),
     "marketType": "",
     "listTypeArrStr": "01|02|03|",
-    "choicTypeArrStr": "02|",
+    "choicTypeArrStr": "02|03|05|",
     "secuGrpArrStr": "0|ST|FS|MF|SC|RT|IF|DR|",
 }
 _MARKETS = {"유가증권": "KOSPI", "코스닥": "KOSDAQ", "코넥스": "KONEX"}
@@ -46,6 +47,8 @@ _COLUMNS = {
     "최초상장주식수(주)": "listed_shares",
 }
 _NUMERIC = {"offer_price", "offer_amount_thousand_won", "listed_shares"}
+# 응답에 반드시 있어야 하는 열. 요청 옵션이 바뀌어 열이 빠지면 빈 값으로 조용히 넘어가지 않고 오류를 낸다.
+_REQUIRED_COLUMNS = {"name", "listing_date", "listing_type", "security_type", "nationality", *_NUMERIC}
 _SPAC_NAME = re.compile(r"스팩|기업인수목적|SPAC", re.IGNORECASE)
 # 이름에 스팩이 없는 SPAC(엔에이치스펙5호, 골든브릿지이안5호, 케이프이에스제4호): 금융 업종 + "N호"로 끝남
 _SERIAL_NAME = re.compile(r"\d+호$")
@@ -153,6 +156,9 @@ def parse_listing_page(html: str) -> tuple[list[KindListing], int]:
     unknown = [title for title in titles if title not in _COLUMNS]
     if unknown:
         raise ValueError(f"알 수 없는 KIND 컬럼: {unknown}")
+    absent = _REQUIRED_COLUMNS - {_COLUMNS[title] for title in titles}
+    if absent:
+        raise ValueError(f"KIND 응답에 필요한 컬럼이 없습니다: {sorted(absent)}")
 
     parser = _ListParser()
     parser.feed(html)

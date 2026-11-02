@@ -174,10 +174,18 @@ def collect_one(
         result.issues.append(f"수요예측 파서 오류: {type(exc).__name__}: {exc}")
     result.demand_groups = len(groups)
     total = next((group for group in groups if group.name == "합계"), None)
+    members = [group for group in groups if group.name != "합계"]
     if total is not None:
         result.demand_total_count, result.demand_total_shares, result.demand_total_ratio = (
             total.count, total.shares, total.ratio
         )
+        # 합계 셀이 원문 오타('1,306,067,33')로 값 없음이면 그룹 합산으로 채운다(그룹 합 = 합계가 594/601건에서 일치)
+        if members and math.isnan(total.shares) and not any(math.isnan(group.shares) for group in members):
+            result.demand_total_shares = sum(group.shares for group in members)
+            result.issues.append("수요예측 합계 수량 값 없음(그룹 합산)")
+        if members and math.isnan(total.count) and not any(math.isnan(group.count) for group in members):
+            result.demand_total_count = sum(group.count for group in members)
+            result.issues.append("수요예측 합계 건수 값 없음(그룹 합산)")
     elif groups:
         # 합계 행 없이 국내·해외 등 그룹만 있는 표: 건수·수량은 합산, 경쟁률은 그룹 값이 모두 같을 때만 사용
         ratios = {group.ratio for group in groups if not math.isnan(group.ratio)}

@@ -182,7 +182,10 @@ def parse_blocks(document: str) -> list[Block]:
     return parser.blocks
 
 
-_NUMBER = re.compile(r"^\(?-?\d[\d,]*(\.\d+)?\)?$")
+# 쉼표가 있으면 세 자리 묶음만 인정한다: '1,306,067,33'·'771,73'·'1,915,4492' 같은 원문 오타는 값 없음
+_NUMBER = re.compile(r"^\(?-?(?:\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\)?$")
+# 한 셀에 숫자가 여러 개('109건 91건 18건', '1,234 5,678')면 이어 붙이지 않고 값 없음으로 둔다
+_SEPARATE_NUMBERS = re.compile(r"\d[\s건주원개]+[△▲\d]")
 # "단위 : 백만원", "단 위 : 천원", "백만 원", "백 만원", "금액단위: 원"
 _UNIT = re.compile(r"단\s*위\s*[:：]?\s*(백\s*만\s*원|천\s*원|억\s*원|원)")
 _UNIT_SCALE = {"원": 1, "천원": 1_000, "백만원": 1_000_000, "억원": 100_000_000}
@@ -197,7 +200,9 @@ _NEGATIVE_SIGNS = frozenset("△▲Δ∆▽")
 def parse_number(text: str) -> float:
     # 재무표 표기: "1,234", "(1,234)"·"△1,234"·"▲1,234"·"(-)1,234"는 음수, "-"와 빈칸은 값 없음.
     # 각주 표시 "(주1)"·"주1)"는 지운다.
-    value = re.sub(r"\(?주\s*\d+\)", "", text.split(":")[0])
+    value = re.sub(r"\(?주\s*\d+\)", "", text.split(":")[0]).strip()
+    if _SEPARATE_NUMBERS.search(value):
+        return math.nan
     value = re.sub(r"[\s￦원주건개%]", "", value)
     value = value.removeprefix("총")
     triangle = value[:1] in _NEGATIVE_SIGNS or value.startswith("(-)")
@@ -294,7 +299,7 @@ def _wide_demand_groups(table: Table, labels: list[str]) -> list[DemandGroup]:
             name=name,
             count=_cell_number(values["건수"], column),
             shares=_cell_number(values["수량"], column),
-            ratio=_cell_number(values.get("경쟁률", []), column),
+            ratio=_cell_ratio(values.get("경쟁률", []), column),
         ))
     return groups
 
@@ -318,9 +323,21 @@ def _long_demand_groups(table: Table) -> list[DemandGroup]:
             name=name,
             count=_cell_number(row, count_col),
             shares=_cell_number(row, shares_col),
-            ratio=_cell_number(row, ratio_col) if ratio_col is not None else math.nan,
+            ratio=_cell_ratio(row, ratio_col) if ratio_col is not None else math.nan,
         ))
     return groups
+
+
+def parse_ratio(text: str) -> float:
+    """경쟁률: '346.45 : 1'·'30.92:1'·'60.08' -> 앞 숫자, '1 : 127.30'처럼 앞이 1이면 뒤 숫자."""
+    left, separator, right = text.partition(":")
+    if separator and parse_number(left) == 1:
+        return parse_number(right)
+    return parse_number(text)
+
+
+def _cell_ratio(row: list[str], column: int) -> float:
+    return parse_ratio(row[column]) if column < len(row) else math.nan
 
 
 def _cell_number(row: list[str], column: int) -> float:

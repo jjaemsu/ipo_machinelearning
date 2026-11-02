@@ -21,7 +21,8 @@ from ipo_ml.cache import PROJECT_ROOT
 INTERIM = PROJECT_ROOT / "data/interim"
 _UNIT_SCALE = {"원": 1, "천원": 1_000, "백만원": 1_000_000, "억원": 100_000_000}
 # 공모주식수 대비 기관 배정 비율의 허용 범위. 기관 배정은 보통 공모주식의 50~75%다.
-INSTITUTION_SHARE_RANGE = (0.3, 1.0)
+# 경쟁률을 공모주식 전체 기준으로 계산한 공시는 100%가 되고 반올림으로 조금 넘을 수 있다
+INSTITUTION_SHARE_RANGE = (0.3, 1.05)
 RETURN_BOUNDS = {"0": (-0.37, 1.60), "1": (-0.40, 3.00)}
 _EPSILON = 1e-9
 
@@ -47,6 +48,7 @@ def balance_sheet_flags(financials: list[dict[str, str]], sample_codes: set[str]
     for (code, basis, period), items in totals.items():
         if len(items) < 3 or any(math.isnan(value) for value, _ in items.values()):
             continue
+        CHECKED["재무 항등식"] += 1
         assets, unit = items["자산총계"]
         gap = assets - items["부채총계"][0] - items["자본총계"][0]
         tolerance = max(abs(assets) * 0.005, 3 * _UNIT_SCALE.get(unit, 1))
@@ -54,6 +56,9 @@ def balance_sheet_flags(financials: list[dict[str, str]], sample_codes: set[str]
             flags.append({"stock_code": code, "check": "재무 항등식",
                           "detail": f"{basis} {period}: 자산-부채-자본 = {gap:,.0f}원 (자산 {assets:,.0f})"})
     return flags
+
+
+CHECKED: dict[str, int] = defaultdict(int)  # 검사별 실제 검사 건수(입력 값이 없어 건너뛴 건 제외)
 
 
 def demand_flags(sample: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -66,8 +71,10 @@ def demand_flags(sample: list[dict[str, str]]) -> list[dict[str, str]]:
             flags.append({"stock_code": row["stock_code"], "check": "수요예측 값",
                           "detail": f"건수 {count}, 수량 {shares}"})
             continue
+        CHECKED["수요예측 값"] += 1
         if math.isnan(ratio) or ratio <= 0 or not offered > 0:
             continue
+        CHECKED["수요예측 정합성"] += 1
         institution_share = shares / ratio / offered
         if not low <= institution_share <= high:
             flags.append({"stock_code": row["stock_code"], "check": "수요예측 정합성",
@@ -75,10 +82,34 @@ def demand_flags(sample: list[dict[str, str]]) -> list[dict[str, str]]:
     return flags
 
 
+def demand_sum_flags(groups: list[dict[str, str]], sample_codes: set[str]) -> list[dict[str, str]]:
+    """수요예측 합계 행 수량 = 투자자 그룹 수량의 합인지(합계 셀 오타·그룹 누락 확인)."""
+    totals: dict[str, float] = {}
+    sums: dict[str, float] = defaultdict(float)
+    for row in groups:
+        if row["stock_code"] not in sample_codes:
+            continue
+        if row["name"] == "합계":
+            totals[row["stock_code"]] = _float(row["shares"])
+        else:
+            sums[row["stock_code"]] += _float(row["shares"])
+    flags = []
+    for code, total in totals.items():
+        if code not in sums or math.isnan(total) or math.isnan(sums[code]):
+            continue
+        CHECKED["수요예측 합계"] += 1
+        if abs(sums[code] - total) > max(1.0, total * 0.001):
+            flags.append({"stock_code": code, "check": "수요예측 합계",
+                          "detail": f"합계 행 {total:,.0f}주, 그룹 합 {sums[code]:,.0f}주"})
+    return flags
+
+
 def return_flags(sample: list[dict[str, str]], prices: dict[str, dict[str, str]]) -> list[dict[str, str]]:
     flags = []
     for row in sample:
         value = _float(row["first_day_return"])
+        CHECKED["수익률 범위"] += 1
+        CHECKED["공모가 불일치"] += 1
         low, high = RETURN_BOUNDS[row["post_2023_price_limit"]]
         if not low - _EPSILON <= value <= high + _EPSILON:
             flags.append({"stock_code": row["stock_code"], "check": "수익률 범위", "detail": f"{value:.4f}"})
@@ -94,6 +125,8 @@ def timing_flags(sample: list[dict[str, str]]) -> list[dict[str, str]]:
     seen: set[str] = set()
     for row in sample:
         code = row["stock_code"]
+        CHECKED["종목코드 중복"] += 1
+        CHECKED["투자설명서 시점"] += 1
         if code in seen:
             flags.append({"stock_code": code, "check": "종목코드 중복", "detail": ""})
         seen.add(code)
@@ -113,6 +146,7 @@ def main() -> None:
         timing_flags(sample)
         + return_flags(sample, prices)
         + demand_flags(sample)
+        + demand_sum_flags(_rows("dart_demand_forecast.csv"), sample_codes)
         + balance_sheet_flags(_rows("dart_summary_financials.csv"), sample_codes)
     )
     names = {row["stock_code"]: (row["name"], row["listing_date"]) for row in sample}
@@ -127,8 +161,8 @@ def main() -> None:
     for flag in flags:
         counts[flag["check"]] += 1
     print(f"표본 {len(sample)}건, 검증 플래그 {len(flags)}건 (종목 {len({flag['stock_code'] for flag in flags})}개)")
-    for check in ("종목코드 중복", "투자설명서 시점", "수익률 범위", "공모가 불일치", "수요예측 값", "수요예측 정합성", "재무 항등식"):
-        print(f"  {check}: {counts.get(check, 0)}")
+    for check in ("종목코드 중복", "투자설명서 시점", "수익률 범위", "공모가 불일치", "수요예측 값", "수요예측 정합성", "수요예측 합계", "재무 항등식"):
+        print(f"  {check}: {counts.get(check, 0)}건 / 검사 {CHECKED.get(check, 0)}건")
 
 
 if __name__ == "__main__":

@@ -75,6 +75,18 @@ class DecodeTests(unittest.TestCase):
         self.assertEqual(parse_number("▲245원"), -245)
         self.assertTrue(math.isnan(parse_number("△")))
         self.assertEqual(parse_number("(-)1,234"), -1234)
+        # 원문 오타·여러 숫자가 든 셀은 그럴듯한 숫자로 만들지 않는다
+        for text in ("1,306,067,33", "771,73", "1,915,4492", "109건 91건 18건", "1,234 5,678"):
+            self.assertTrue(math.isnan(parse_number(text)), text)
+        self.assertEqual(parse_number("6,791,600 주"), 6791600)
+
+    def test_parse_ratio(self) -> None:
+        from ipo_ml.dart_documents import parse_ratio
+
+        self.assertEqual(parse_ratio("346.45 : 1"), 346.45)
+        self.assertEqual(parse_ratio("1 : 127.30"), 127.30)
+        self.assertEqual(parse_ratio("60.08"), 60.08)
+        self.assertTrue(math.isnan(parse_ratio("771,73 : 1")))
 
 
 class DemandForecastTests(unittest.TestCase):

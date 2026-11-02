@@ -31,6 +31,11 @@ class KindListingTests(unittest.TestCase):
         aimed = next(listing for listing in self.listings if listing.name == "에임드바이오")
         self.assertEqual(aimed.market, "KOSDAQ")
 
+    def test_missing_required_column_is_an_error(self) -> None:
+        html = SAMPLE.read_text(encoding="utf-8").replace(",공모금액 (천원),최초상장주식수 (주)'", "'")
+        with self.assertRaisesRegex(ValueError, "필요한 컬럼"):
+            parse_listing_page(html)
+
     def test_depositary_receipt_is_excluded(self) -> None:
         receipts = [listing for listing in self.listings if listing.security_type == "주식예탁증권"]
         self.assertTrue(receipts)

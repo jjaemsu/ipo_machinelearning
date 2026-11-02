@@ -44,6 +44,7 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 - `ipo_ml/dart_filings.py`: 유니버스 종목별로 corp_code를 찾고, 상장 전 마지막 [기재정정]투자설명서와 증권발행실적보고서 원문을 받아 수요예측·요약재무를 추출한다(최종 원문이 없으면 직전 투자설명서). 산출물: `dart_filings.csv`(종목별 요약·이슈), `dart_demand_forecast.csv`, `dart_summary_financials.csv`. 실행: `python -m ipo_ml.dart_filings` (첫 실행은 요청 약 3,000건으로 1시간가량, 이후 캐시 사용)
 - `ipo_ml/kind_prices.py`: KIND 공모가 대비 주가정보(상장일 시가·종가, 1개월~1년 주가)를 연도별로 받아 첫날 수익률과 2023-06-26 가격제한제도 더미를 만든다. 산출물: `kind_prices.csv`, `first_day_returns.csv`. 실행: `python -m ipo_ml.kind_prices 2010 2025`
 - `ipo_ml/build_sample.py`: 유니버스·DART·수익률을 합쳐 결측을 제거한 모형 표본 `ipo_sample.csv`를 만든다. 실행: `python -m ipo_ml.build_sample`
+- `ipo_ml/financials.py`: 요약재무를 표준 항목·회계연도·연간/중간으로 정리(`financials_standardized.csv`)하고 IPO당 1행 재무 변수(`ipo_financial_features.csv`)를 만든다. 실행: `python -m ipo_ml.financials`
 - `ipo_ml/validate_outputs.py`: 결과를 숫자 관계로 검증해 `validation_flags.csv`에 남긴다(재무 항등식, 수요예측 수량/경쟁률 대비 공모주식수, 가격제한폭 범위, 공모가 일치, 투자설명서 접수일 <= 상장일, 종목코드 중복). 실행: `python -m ipo_ml.validate_outputs`
 - `notebooks/01_validate_ipo_master.ipynb`: KIND 조회를 공통 캐시 클라이언트로 연결
 
@@ -72,7 +73,15 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 943건이다. 아직 요약재무 기간·항목 표준화와 모델 학습은 하지 않았다.
+수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs` → `financials`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 943건이다. 아직 요약재무 기간·항목 표준화와 모델 학습은 하지 않았다.
+
+재무 변수 선택 규칙(`ipo_ml/financials.py`, 모든 값은 상장 전 마지막 투자설명서 요약재무에서 온다):
+- 연결 우선: 연결 재무(자산총계 또는 매출액)가 있으면 연결, 없으면 별도. 한 IPO 안에서는 한 기준만 쓴다(`fin_basis`).
+- 시점 값(자산·부채·자본, 접두어 `bs_`): 투자설명서의 가장 최근 시점(반기말·분기말 포함, `bs_period_end`).
+- 기간 값(매출·영업이익·순이익, 접두어 `fy_`): 마지막 연간(12개월) 회계연도 t-1(`fy_year`). 반기·분기 실적은 기간 길이가 회사마다 달라 쓰지 않는다.
+- 성장률은 연간끼리(t-1 / t-2), ROA는 같은 연도끼리(t-1 순이익 / t-1 연말 자산), 부채비율은 최신 시점(자본이 음수면 결측, `negative_equity`=1).
+- 연도 없이 기수만 있는 문서는 투자설명서 제출일로 연도를 정하고 `year_inferred`=1로 표시한다(연도가 있는 문서로 검증한 정확도 98.7%).
+- 투자설명서 제출일보다 뒤에 끝나는 기간으로 파싱되면 오류로 보고 버린다.
 
 요약재무(`dart_summary_financials.csv`)를 표준화할 때 지켜야 할 점:
 - 같은 공시·기준·기간·항목이 여러 표에 있으면 `table_index`가 가장 작은 본 표를 쓴다. 뒤의 표는 K-GAAP 비교표, 회계기준 전환 조정표, 피합병법인 표 등이다.
