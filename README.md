@@ -6,8 +6,9 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 
 - 표본 기간: 2010~2025년
 - 시장: KOSPI, KOSDAQ
-- 리츠와 DR: 제외
-- SPAC: 표본에서 제외
+- 표본: KIND 신규상장기업현황의 `신규상장` 중 증권구분 `주권`·`외국주권`
+- 제외: 코넥스, 이전상장·재상장, 리츠·DR·투자회사·선박투자회사, SPAC, 공모 없는 상장(공모가 0 또는 없음: 지주회사 전환 등)
+- SPAC 판정: 이름에 `스팩`·`기업인수목적`이 있거나, 금융 업종이면서 이름이 `N호`로 끝나는 경우(`엔에이치스펙5호`, `골든브릿지이안5호` 등)
 - 데이터 원천: 38커뮤니케이션, KIND, OpenDART API, pykrx
 - 제도 구간: 2023-06-26부터 상장일 가격제한폭 60~400% 적용. 모형에 제도 변경 더미 변수를 넣는다
 - 목표변수: 첫날 수익률 = 상장일 종가(수정 전) / 확정 공모가 - 1. 마스터 테이블에는 연속값을 저장하고, 분류용 구간 라벨은 모형 단계에서 정한다
@@ -38,6 +39,7 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 - `ipo_ml/missing.py`: NaN 반환 및 결측 사유 로그
 - `ipo_ml/price_limits.py`: 2023-06-26 가격제한제도 구간 분류
 - `ipo_ml/dart_documents.py`: OpenDART 원문(`document.xml`) 디코딩(선언과 다른 cp949 대응), 정정 전·후 대조 블록 제거, 병합 셀을 펼친 표 파싱, 최종 투자설명서의 수요예측 참여내역·요약재무정보 추출. 샘플은 `data/raw/sample/dart_document_{접수번호}.zip`(2010·2011·2013·2018·2024년 최종 [기재정정]투자설명서)
+- `ipo_ml/kind_listings.py`: KIND 신규상장기업현황을 연도별·페이지별로 받아 전체 건수와 대조하고, 제외 사유를 붙여 `data/interim/kind_listings.csv`(전체)와 `data/interim/ipo_universe.csv`(표본)를 만든다. 실행: `python -m ipo_ml.kind_listings 2010 2025`
 - `notebooks/01_validate_ipo_master.ipynb`: KIND 조회를 공통 캐시 클라이언트로 연결
 
 ## 로컬 환경 준비
@@ -65,4 +67,4 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-아직 전체 IPO 목록을 수집하거나 모델을 학습하지 않았다. 원논문의 정확한 알고리즘 목록·기준모형·변수 정의를 확인한 뒤 한국 표본용 스키마와 실험 절차를 확정한다.
+IPO 유니버스(2010~2025년 989건)까지 수집했다. 아직 DART 원문 일괄 수집·가격 수집·모델 학습은 하지 않았다. 원논문의 정확한 알고리즘 목록·기준모형·변수 정의를 확인한 뒤 한국 표본용 스키마와 실험 절차를 확정한다.
