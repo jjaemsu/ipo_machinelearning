@@ -49,6 +49,9 @@ _NUMERIC = {"offer_price", "offer_amount_thousand_won", "listed_shares"}
 _SPAC_NAME = re.compile(r"스팩|기업인수목적|SPAC", re.IGNORECASE)
 # 이름에 스팩이 없는 SPAC(엔에이치스펙5호, 골든브릿지이안5호, 케이프이에스제4호): 금융 업종 + "N호"로 끝남
 _SERIAL_NAME = re.compile(r"\d+호$")
+# 부동산 개발·임대·신탁 기업(에스케이디앤디, 자이에스앤디, 한국자산신탁 등): 리츠와 같이 표본에서 뺀다
+_REAL_ESTATE = re.compile(r"부동산")
+_REAL_ESTATE_NAME = re.compile(r"리츠|REIT|자산신탁|부동산신탁", re.IGNORECASE)
 # 리츠·선박투자회사·인프라펀드·투자회사·DR·외국주권은 제외한다
 _SAMPLE_SECURITIES = frozenset({"주권"})
 _TOTAL = re.compile(r"전체\s*<em>([\d,]+)</em>\s*건")
@@ -94,6 +97,8 @@ class KindListing:
             return f"국적:{self.nationality}"
         if self.is_spac:
             return "SPAC"
+        if _REAL_ESTATE.search(self.industry) or _REAL_ESTATE_NAME.search(self.name):
+            return "부동산"
         # 지주회사 전환·주식이전 상장 등 공모 없이 신규상장으로 분류된 경우
         if not self.offer_price:
             return "공모없음"

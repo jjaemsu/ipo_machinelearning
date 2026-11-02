@@ -45,11 +45,13 @@ class KindListingTests(unittest.TestCase):
             "상장유형:이전상장": replace(self.first, listing_type="이전상장"),
             "SPAC": replace(self.first, name="엔에이치스펙5호", industry="금융 지원 서비스업"),
             "공모없음": replace(self.first, name="BS금융지주", offer_price=0),
+            "부동산": replace(self.first, name="자이에스앤디", industry="부동산 임대 및 공급업"),
         }
         for reason, listing in cases.items():
             self.assertEqual(listing.exclude_reason, reason, listing.name)
         self.assertEqual(replace(self.first, name="골든브릿지이안5호", industry="금융 지원 서비스업").exclude_reason, "SPAC")
         self.assertEqual(replace(self.first, name="제이엘케이인스펙션").exclude_reason, "")
+        self.assertEqual(replace(self.first, name="한국자산신탁", industry="기타 금융업").exclude_reason, "부동산")
 
 
 if __name__ == "__main__":
