@@ -44,6 +44,7 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 - `ipo_ml/dart_filings.py`: 유니버스 종목별로 corp_code를 찾고, 상장 전 마지막 [기재정정]투자설명서와 증권발행실적보고서 원문을 받아 수요예측·요약재무를 추출한다(최종 원문이 없으면 직전 투자설명서). 산출물: `dart_filings.csv`(종목별 요약·이슈), `dart_demand_forecast.csv`, `dart_summary_financials.csv`. 실행: `python -m ipo_ml.dart_filings` (첫 실행은 요청 약 3,000건으로 1시간가량, 이후 캐시 사용)
 - `ipo_ml/kind_prices.py`: KIND 공모가 대비 주가정보(상장일 시가·종가, 1개월~1년 주가)를 연도별로 받아 첫날 수익률과 2023-06-26 가격제한제도 더미를 만든다. 산출물: `kind_prices.csv`, `first_day_returns.csv`. 실행: `python -m ipo_ml.kind_prices 2010 2025`
 - `ipo_ml/build_sample.py`: 유니버스·DART·수익률을 합쳐 결측을 제거한 모형 표본 `ipo_sample.csv`를 만든다. 실행: `python -m ipo_ml.build_sample`
+- `ipo_ml/validate_outputs.py`: 결과를 숫자 관계로 검증해 `validation_flags.csv`에 남긴다(재무 항등식, 수요예측 수량/경쟁률 대비 공모주식수, 가격제한폭 범위, 공모가 일치, 투자설명서 접수일 <= 상장일, 종목코드 중복). 실행: `python -m ipo_ml.validate_outputs`
 - `notebooks/01_validate_ipo_master.ipynb`: KIND 조회를 공통 캐시 클라이언트로 연결
 
 ## 로컬 환경 준비
@@ -71,4 +72,9 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 943건이다. 아직 요약재무 기간·항목 표준화와 모델 학습은 하지 않았다. 원논문의 정확한 알고리즘 목록·기준모형·변수 정의를 확인한 뒤 한국 표본용 스키마와 실험 절차를 확정한다.
+수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 943건이다. 아직 요약재무 기간·항목 표준화와 모델 학습은 하지 않았다.
+
+요약재무(`dart_summary_financials.csv`)를 표준화할 때 지켜야 할 점:
+- 같은 공시·기준·기간·항목이 여러 표에 있으면 `table_index`가 가장 작은 본 표를 쓴다. 뒤의 표는 K-GAAP 비교표, 회계기준 전환 조정표, 피합병법인 표 등이다.
+- 단위가 원문에 없는 종목(15개)은 값이 NaN이고 `raw`만 있다. 공모금액 등과 규모를 비교해 단위를 검증한 뒤 쓴다.
+- `validation_flags.csv`의 재무 항등식 플래그(15개 종목)는 원문 숫자 오타라 해당 기간 값은 결측으로 본다. 원논문의 정확한 알고리즘 목록·기준모형·변수 정의를 확인한 뒤 한국 표본용 스키마와 실험 절차를 확정한다.

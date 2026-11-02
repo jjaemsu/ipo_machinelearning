@@ -232,7 +232,7 @@ def main(argv: list[str]) -> None:
     _write(INTERIM / "dart_demand_forecast.csv", demand_rows,
            ["stock_code", "rcept_no", "name", "count", "shares", "ratio"])
     _write(INTERIM / "dart_summary_financials.csv", financial_rows,
-           ["stock_code", "rcept_no", "basis", "item", "period", "value", "raw", "unit"])
+           ["stock_code", "rcept_no", "table_index", "basis", "item", "period", "value", "raw", "unit"])
     ok = sum(not result.issues for result in results)
     print(f"완료: {len(results)}건 중 문제 없음 {ok}건, 문제 있음 {len(results) - ok}건")
 

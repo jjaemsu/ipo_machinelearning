@@ -102,6 +102,59 @@ class MultilineFinancialTests(unittest.TestCase):
         self.assertEqual(records[("유동자산", "2015년")], 35_626_000_000)
         self.assertTrue(math.isnan(records[("유동자산", "2016년 (제1기)")]))
 
+    def test_cr_lines_keep_position_of_empty_values(self) -> None:
+        document = (
+            "<TITLE>Ⅲ. 재무에 관한 사항</TITLE><TITLE>1. 요약재무정보</TITLE><P>(단위 : 백만원)</P>"
+            "<TABLE><TR><TD>구분</TD><TD>2010년도</TD><TD>2009년도</TD><TD>2008년도</TD></TR>"
+            "<TR><TD>자산총계&cr; 유동자산&cr; ·기타</TD>"
+            "<TD>150,495&cr;107,494&cr;464</TD><TD>136,256&cr;94,691&cr;</TD><TD>&cr;88,279&cr;81</TD></TR></TABLE>"
+        )
+        records = {(record.item, record.period): record.value for record in extract_summary_financials(document)}
+
+        self.assertEqual(records[("기타", "2010년도")], 464_000_000)
+        self.assertTrue(math.isnan(records[("기타", "2009년도")]))
+        # 첫 줄이 빈 셀: 값이 위로 밀리지 않는다
+        self.assertTrue(math.isnan(records[("자산총계", "2008년도")]))
+        self.assertEqual(records[("유동자산", "2008년도")], 88_279_000_000)
+
+    def test_mismatched_line_counts_are_not_guessed(self) -> None:
+        document = (
+            "<TITLE>Ⅲ. 재무에 관한 사항</TITLE><TITLE>1. 요약재무정보</TITLE><P>(단위 : 원)</P>"
+            "<TABLE><TR><TD>구분</TD><TD>2010년도</TD></TR>"
+            "<TR><TD>자산총계&cr;유동자산&cr;비유동자산</TD><TD>10&cr;4</TD></TR></TABLE>"
+        )
+        records = extract_summary_financials(document)
+
+        self.assertTrue(all(math.isnan(record.value) for record in records))
+
+
+class BasisHeadingTests(unittest.TestCase):
+    def test_heading_variants(self) -> None:
+        from ipo_ml.dart_documents import _basis
+
+        cases = {
+            "2. 요약 연결 재무 정 보": "consolidated",
+            "가. 연결요약재무정보": "consolidated",
+            "가. 요약재무정보(연결)": "consolidated",
+            "나.요약재무현황-별도": "separate",
+            "1) 요약연결재무정보": "consolidated",
+            "1. K-IFRS 적용 요약연결재무정보 (단위: 백만원)": "consolidated",
+            "2. 별도 K-IFRS 요약 재무정보": "separate",
+            "1. 요약재무정보\n연결재무제표": "consolidated",
+            " [요약 연결 재무정보]": "consolidated",
+            "(연결기준) (단위: 천원)": "consolidated",
+            "[Δ는 부(-)의 수치임] 나. 재무제표 (1) 재무상태표": "separate",
+            "1. 요약재무정보": "separate",
+            # 개별 재무제표 이름만 있는 제목은 앞 표의 구분을 따른다
+            "[손익계산서]": None,
+            # 각주·문장 속 표현은 제목이 아니다
+            "주) 상기 연결재무제표는 검토받지 않았습니다.": None,
+            "작성하였습니다. 연결재무제표": None,
+            '주2) 유의사항은 "연결재무제표 주석"을 참조하시기 바랍니다. 나. 요약별도(개별)재무제표': "separate",
+        }
+        for context, expected in cases.items():
+            self.assertEqual(_basis(context), expected, context)
+
 
 if __name__ == "__main__":
     unittest.main()

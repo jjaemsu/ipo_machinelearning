@@ -68,6 +68,13 @@ class DecodeTests(unittest.TestCase):
         self.assertEqual(parse_number("6,791,600주"), 6791600)
         self.assertTrue(math.isnan(parse_number("-")))
         self.assertTrue(math.isnan(parse_number("K-IFRS")))
+        self.assertEqual(parse_number("188개"), 188)
+        self.assertEqual(parse_number("506 (주1)"), 506)
+        self.assertEqual(parse_number("(1,234) 주2)"), -1234)
+        self.assertEqual(parse_number("△4,307"), -4307)
+        self.assertEqual(parse_number("▲245원"), -245)
+        self.assertTrue(math.isnan(parse_number("△")))
+        self.assertEqual(parse_number("(-)1,234"), -1234)
 
 
 class DemandForecastTests(unittest.TestCase):

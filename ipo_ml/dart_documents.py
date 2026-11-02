@@ -4,13 +4,15 @@ import io
 import math
 import re
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 
 
 _CELL_TAGS = {"td", "th", "te", "tu"}
 # 셀 안 줄바꿈(<P>·<BR>·&cr;) 표시. 원문 소스의 개행과 구분하기 위해 별도 문자를 쓴다(\s에 포함되어 _clean에서 공백이 된다).
 _LINE_BREAK = "\x1f"
+# 셀 안 <P> 시작 표시. <P> 앞의 공백은 줄이 아니므로 &cr;·<BR> 줄바꿈과 구분한다.
+_PARAGRAPH = "\x1e"
 _CORRECTION = re.compile(r"<CORRECTION\b.*?</CORRECTION>", re.IGNORECASE | re.DOTALL)
 
 
@@ -74,7 +76,9 @@ class _DocumentParser(HTMLParser):
         elif tag in _CELL_TAGS:
             values = dict(attrs)
             self._cell = ([], _span(values.get("rowspan")), _span(values.get("colspan")))
-        elif tag in {"p", "br"} and self._cell is not None:
+        elif tag == "p" and self._cell is not None:
+            self._cell[0].append(_PARAGRAPH)
+        elif tag == "br" and self._cell is not None:
             self._cell[0].append(_LINE_BREAK)
 
     def handle_endtag(self, tag: str) -> None:
@@ -129,12 +133,15 @@ def _clean(text: str) -> str:
 
 
 def _cell_lines(text: str) -> list[str]:
-    lines = [" ".join(line.split()) for line in text.replace("&cr;", _LINE_BREAK).split(_LINE_BREAK)]
-    while lines and not lines[-1]:
-        lines.pop()
-    while lines and not lines[0]:
-        lines.pop(0)
-    return lines
+    """셀을 줄 목록으로 나눈다. 빈 줄도 위치를 지키기 위해 남긴다(값이 비어 있는 항목)."""
+    segments = [text]
+    if _PARAGRAPH in text:
+        head, *paragraphs = text.split(_PARAGRAPH)
+        segments = ([head] if head.strip() else []) + paragraphs
+    lines: list[str] = []
+    for segment in segments:
+        lines.extend(segment.replace("&cr;", _LINE_BREAK).split(_LINE_BREAK))
+    return [" ".join(line.split()) for line in lines]
 
 
 def _expand(raw_rows: list[list[tuple[str, int, int]]]) -> Table:
@@ -176,19 +183,29 @@ def parse_blocks(document: str) -> list[Block]:
 
 
 _NUMBER = re.compile(r"^\(?-?\d[\d,]*(\.\d+)?\)?$")
-_UNIT = re.compile(r"단위\s*[:：]?\s*(백만원|천원|억원|원)")
+# "단위 : 백만원", "단 위 : 천원", "백만 원", "백 만원", "금액단위: 원"
+_UNIT = re.compile(r"단\s*위\s*[:：]?\s*(백\s*만\s*원|천\s*원|억\s*원|원)")
 _UNIT_SCALE = {"원": 1, "천원": 1_000, "백만원": 1_000_000, "억원": 100_000_000}
 _PERIOD = re.compile(r"\d{4}\s*[년.]|제\s*\d+\s*(\([^)]*\)\s*)?(기|반기|분기)|설립일")
 _FINANCIAL_ITEMS = ("자산총계", "부채총계", "자본총계", "매출액", "영업수익", "당기순이익", "당기순손실")
 
 
+# 한국 재무제표의 음수 표기 기호(△·▲·Δ·∆·▽)
+_NEGATIVE_SIGNS = frozenset("△▲Δ∆▽")
+
+
 def parse_number(text: str) -> float:
-    # 재무표 표기: "1,234", "(1,234)"는 음수, "-"와 빈칸은 값 없음
-    value = re.sub(r"[\s￦원주건%]", "", text.split(":")[0])
+    # 재무표 표기: "1,234", "(1,234)"·"△1,234"·"▲1,234"·"(-)1,234"는 음수, "-"와 빈칸은 값 없음.
+    # 각주 표시 "(주1)"·"주1)"는 지운다.
+    value = re.sub(r"\(?주\s*\d+\)", "", text.split(":")[0])
+    value = re.sub(r"[\s￦원주건개%]", "", value)
     value = value.removeprefix("총")
+    triangle = value[:1] in _NEGATIVE_SIGNS or value.startswith("(-)")
+    if triangle:
+        value = value[3:] if value.startswith("(-)") else value[1:]
     if not _NUMBER.match(value):
         return math.nan
-    negative = value.startswith("(") and value.endswith(")")
+    negative = triangle or (value.startswith("(") and value.endswith(")"))
     number = float(value.strip("()").replace(",", ""))
     return -number if negative else number
 
@@ -318,6 +335,7 @@ class FinancialValue:
     value: float  # 원 단위 (주당 금액·회사수는 환산하지 않음)
     raw: str
     unit: str
+    table_index: int = 0  # 요약재무 구간 안에서 몇 번째 재무 표인지(0부터). 같은 항목이 여러 표에 있으면 앞 표가 본 표다.
 
 
 def extract_summary_financials(document: str) -> list[FinancialValue]:
@@ -335,6 +353,7 @@ def extract_summary_financials(document: str) -> list[FinancialValue]:
     context = ""
     basis = "separate"
     seen_summary = False
+    table_index = 0
     for block in blocks[start + 1:]:
         if block.kind == "title":
             if seen_summary and "요약" not in block.text:
@@ -344,7 +363,7 @@ def extract_summary_financials(document: str) -> list[FinancialValue]:
         if block.kind == "text":
             if seen_summary and "이용상의 유의점" in block.text:
                 break
-            context += " " + block.text
+            context += "\n" + block.text
             unit = _find_unit(block.text) or unit
             continue
         if block.table is None:
@@ -352,14 +371,29 @@ def extract_summary_financials(document: str) -> list[FinancialValue]:
         table = _split_multiline_rows(block.table)
         table_unit = _find_unit(" ".join(" ".join(row) for row in table.rows[:2]))
         if not _is_financial_table(table):
+            # 제목 표('연결재무상태표 / 제11기 ... 현재 / 회사명 (단위:원)')는 단위가 3행 이후에 있기도 하다
+            if len(table.rows) <= 6:
+                table_unit = _find_unit(" ".join(" ".join(row) for row in table.rows)) or table_unit
             unit = table_unit or unit
+            # '[요약 별도 재무정보]', '(연결기준)'처럼 제목을 작은 표에 넣은 경우
+            # '요 약 연 결 재 무 상 태 표'처럼 제목 행 아래 기간 행이 붙은 표는 첫 행만 쓴다
+            caption = " ".join(cell for row in table.rows for cell in dict.fromkeys(row) if cell)
+            first_row = " ".join(cell for cell in dict.fromkeys(table.rows[0]) if cell) if table.rows else ""
+            if len(table.rows) <= 2 and len(caption) <= 120:
+                context += "\n" + caption
+            elif len(first_row) <= 60:
+                context += "\n" + first_row
             continue
         if "요약" not in context and not seen_summary:
             continue
         seen_summary = True
         # 손익 표처럼 제목 없이 이어지는 표는 직전 표의 연결·별도 구분을 따른다.
         basis = _basis(context) or basis
-        records.extend(_financial_records(table, basis, table_unit or unit))
+        records.extend(
+            replace(record, table_index=table_index)
+            for record in _financial_records(table, basis, table_unit or unit)
+        )
+        table_index += 1
         context = ""
     return records
 
@@ -367,8 +401,8 @@ def extract_summary_financials(document: str) -> list[FinancialValue]:
 def _split_multiline_rows(table: Table) -> Table:
     """항목 셀에 '자산총계/유동자산/비유동자산'처럼 여러 줄이 든 행을 줄마다 한 행으로 나눈다.
 
-    값 셀의 줄 수가 항목 줄 수와 같거나(끝의 빈 줄 생략 허용) 2줄 이상일 때만 줄을 맞추고,
-    '412,520195,523216,997'처럼 구분 없이 붙은 한 줄 값은 나눌 수 없으므로 빈칸으로 둔다.
+    값 셀의 줄 수가 항목 줄 수와 정확히 같을 때만 줄을 맞춘다. 줄 수가 다르면 어느 값이 어느 항목인지
+    확정할 수 없으므로('412,520195,523216,997'처럼 붙은 값 포함) 그 열은 빈칸(NaN)으로 둔다.
     """
     if not table.lines:
         return table
@@ -379,21 +413,22 @@ def _split_multiline_rows(table: Table) -> Table:
             len(cell_lines) >= 2 and any(not math.isnan(parse_number(line)) for line in cell_lines)
             for cell_lines in row_lines[1:]
         )
-        if len([label for label in labels if label]) < 2 or not multiline_values:
+        if sum(1 for label in labels if label) < 2 or not multiline_values:
             rows.append(row)
             continue
         for index, label in enumerate(labels):
+            if not label:
+                continue
             split_row = [label]
             for cell_lines in row_lines[1:]:
-                aligned = len(cell_lines) == len(labels) or 2 <= len(cell_lines) < len(labels)
-                split_row.append(cell_lines[index] if aligned and index < len(cell_lines) else "")
+                split_row.append(cell_lines[index] if len(cell_lines) == len(labels) else "")
             rows.append(split_row)
     return Table(rows)
 
 
 def _find_unit(text: str) -> str | None:
     match = _UNIT.search(text)
-    return match.group(1) if match else None
+    return match.group(1).replace(" ", "") if match else None
 
 
 def _is_financial_table(table: Table) -> bool:
@@ -401,15 +436,73 @@ def _is_financial_table(table: Table) -> bool:
     return any(item in labels for item in _FINANCIAL_ITEMS)
 
 
+# 연결·별도 구분 제목. 목차 표시(가. / 1. / 1) / (1) / ① / [ / 【) 바로 뒤의 재무 제목만 인정해
+# 각주 문장("상기 재무제표는 ...")이 구분을 바꾸지 않게 한다. 글자 사이 공백을 허용한다.
+# - 연결·별도·개별이 붙은 제목: 그 구분 ('2. 요약 연결 재무 정 보', '가. 연결요약재무정보', '가. 요약재무정보(연결)')
+# - 구분 없는 상위 제목(재무정보·재무제표·재무현황): 별도 ('1. 요약재무정보', '나. 재무제표')
+# - 구분 없는 개별 재무제표 이름(재무상태표·손익계산서 등): 판단 보류, 앞 제목을 따른다 ('[손익계산서]')
+# - 'K-IFRS'가 끼거나('1. K-IFRS 요약 연결재무정보') '(개별)'이 붙은('요약별도(개별)재무제표') 제목도 인정한다
+_BASIS_WORD = r"(연\s*결|별\s*도|개\s*별)"
+# 블록(제목·문단·작은 표)의 시작도 목차 위치로 본다: 문맥은 블록마다 줄바꿈으로 이어 붙이고 ^는 MULTILINE으로 맞춘다
+_BASIS_HEADING = re.compile(
+    r"(?:^|(?<=\s)(?:[가나다라마바사아자차카타파하]|\d{1,2}(?:\s*-\s*\d{1,2})?)\s*[.)]"
+    r"|^(?:[가나다라마바사아자차카타파하]|\d{1,2}(?:\s*-\s*\d{1,2})?)\s*[.)]"
+    r"|\(\s*\d{1,2}\s*\)|[①-⑩]|\[|【)\s*"
+    + _BASIS_WORD + r"?\s*(?:K\s*-?\s*(?:IFRS|GAAP)\s*(?:적\s*용\s*)?)?(?:요\s*약\s*)?" + _BASIS_WORD
+    + r"?\s*(?:\(\s*(?:개\s*별|별\s*도)\s*\)\s*)?"
+    + r"(?:(재\s*무\s*(?:정\s*보|제\s*표|현\s*황))"
+    + r"|(재\s*무\s*상\s*태\s*표|(?:포\s*괄\s*)?손\s*익\s*계\s*산\s*서|대\s*차\s*대\s*조\s*표))"
+    # 뒤에 붙는 구분: '요약재무정보(연결)', '요약재무현황-연결'
+    + r"(?:\s*[(\-–]\s*" + _BASIS_WORD + r")?",
+    re.MULTILINE,
+)
+
+
+# 표 위의 '(연결기준)', '[별도 기준]' 표기
+_BASIS_STANDARD = re.compile(r"[(\[]\s*(연\s*결|별\s*도|개\s*별)\s*기\s*준\s*[)\]]")
+
+
 def _basis(context: str) -> str | None:
-    matches = re.findall(r"요약\s*(연결|별도)?\s*재무정보", context)
-    if not matches:
-        return None
-    return "consolidated" if matches[-1] == "연결" else "separate"
+    decisions: list[tuple[int, str | None]] = []
+    for match in _BASIS_HEADING.finditer(context):
+        before, after, overall, _statement, suffix = match.groups()
+        words = "".join(word or "" for word in (before, after, suffix)).replace(" ", "")
+        if "연결" in words:
+            decisions.append((match.start(), "consolidated"))
+        elif words or overall:
+            decisions.append((match.start(), "separate"))
+    for match in _BASIS_STANDARD.finditer(context):
+        decisions.append((match.start(), "consolidated" if "연결" in match.group(1).replace(" ", "") else "separate"))
+    return max(decisions)[1] if decisions else None
+
+
+# 항목명 앞 번호: 'Ⅰ. 매출액', 'II.비유동자산', '1. 유동자산', '(1) 당좌자산', '가. 재고자산'
+_ITEM_NUMBER = re.compile(r"^(?:[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+|[IVX]{1,4}|\d{1,2}|[가나다라마바사])\s*[.)]\s*|^\(\s*\d{1,2}\s*\)\s*")
+_ITEM_EDGE = re.compile(r"^[\[\]ㆍ·\-\s]+|[\[\]\s]+$")
 
 
 def _normalize_item(label: str) -> str:
-    return re.sub(r"^[\[\]ㆍ·\-\s]+|[\[\]\s]+$", "", label).replace(" ", "")
+    label = _ITEM_NUMBER.sub("", _ITEM_EDGE.sub("", label))
+    return _ITEM_EDGE.sub("", label).replace(" ", "")
+
+
+def _disambiguate_periods(periods: list[str], header_rows: list[list[str]]) -> list[str]:
+    """기간 이름이 겹치는 열(예: 전환일 조정표의 'K-GAAP / 조정 / K-IFRS')에 그 열만의 헤더 문구를 붙인다."""
+    result = list(periods)
+    for label in {period for period in periods if period}:
+        columns = [column for column, period in enumerate(periods) if period == label]
+        if len(columns) < 2:
+            continue
+        # 겹치는 열끼리 값이 서로 다른 헤더 행만 구분 문구로 쓴다
+        distinguishing = [row for row in header_rows if len({row[c] for c in columns if c < len(row)}) > 1]
+        for column in columns:
+            extra = [
+                row[column] for row in distinguishing
+                if column < len(row) and row[column] and not _PERIOD.search(row[column])
+            ]
+            if extra:
+                result[column] = f"{label} [{' '.join(dict.fromkeys(extra))}]"
+    return result
 
 
 def _financial_records(table: Table, basis: str, unit: str | None) -> list[FinancialValue]:
@@ -417,13 +510,17 @@ def _financial_records(table: Table, basis: str, unit: str | None) -> list[Finan
     periods = [""] * width
     records = []
     in_header = True
+    header_rows: list[list[str]] = []
     for row in table.rows:
         is_data = any(not math.isnan(parse_number(cell)) for cell in row[1:])
         if in_header and not is_data:
+            header_rows.append(row)
             for column, cell in enumerate(row[1:], start=1):
                 if _PERIOD.search(cell) and cell not in periods[column]:
                     periods[column] = f"{periods[column]} {cell}".strip()
             continue
+        if in_header:
+            periods = _disambiguate_periods(periods, header_rows)
         in_header = False
         item = _normalize_item(row[0])
         if not item or not is_data:
