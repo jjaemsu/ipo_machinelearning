@@ -4,11 +4,13 @@ import io
 import math
 import re
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 
 _CELL_TAGS = {"td", "th", "te", "tu"}
+# 셀 안 줄바꿈(<P>·<BR>·&cr;) 표시. 원문 소스의 개행과 구분하기 위해 별도 문자를 쓴다(\s에 포함되어 _clean에서 공백이 된다).
+_LINE_BREAK = "\x1f"
 _CORRECTION = re.compile(r"<CORRECTION\b.*?</CORRECTION>", re.IGNORECASE | re.DOTALL)
 
 
@@ -37,6 +39,8 @@ def strip_corrections(document: str) -> str:
 @dataclass
 class Table:
     rows: list[list[str]]
+    # 셀별 줄 목록(<P>·<BR>·&cr; 기준). 한 셀에 여러 항목·값을 줄바꿈으로 넣은 표를 풀 때 쓴다.
+    lines: list[list[list[str]]] = field(default_factory=list)
 
 
 @dataclass
@@ -50,7 +54,7 @@ class _DocumentParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.blocks: list[Block] = []
-        # 표마다 행 목록, 행마다 (텍스트, rowspan, colspan) 셀 목록
+        # 표마다 행 목록, 행마다 (원문 텍스트, rowspan, colspan) 셀 목록
         self._tables: list[list[list[tuple[str, int, int]]]] = []
         self._cell: tuple[list[str], int, int] | None = None
         self._text: list[str] = []
@@ -70,6 +74,8 @@ class _DocumentParser(HTMLParser):
         elif tag in _CELL_TAGS:
             values = dict(attrs)
             self._cell = ([], _span(values.get("rowspan")), _span(values.get("colspan")))
+        elif tag in {"p", "br"} and self._cell is not None:
+            self._cell[0].append(_LINE_BREAK)
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "title" and self._in_title:
@@ -101,7 +107,7 @@ class _DocumentParser(HTMLParser):
             self._cell = None
             return
         parts, rowspan, colspan = self._cell
-        self._tables[-1][-1].append((_clean("".join(parts)), rowspan, colspan))
+        self._tables[-1][-1].append(("".join(parts), rowspan, colspan))
         self._cell = None
 
     def _flush_text(self) -> None:
@@ -122,8 +128,18 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("&cr;", " ")).strip()
 
 
+def _cell_lines(text: str) -> list[str]:
+    lines = [" ".join(line.split()) for line in text.replace("&cr;", _LINE_BREAK).split(_LINE_BREAK)]
+    while lines and not lines[-1]:
+        lines.pop()
+    while lines and not lines[0]:
+        lines.pop(0)
+    return lines
+
+
 def _expand(raw_rows: list[list[tuple[str, int, int]]]) -> Table:
     grid: list[list[str]] = []
+    line_grid: list[list[list[str]]] = []
     pending: dict[tuple[int, int], str] = {}
     for row_index, raw_row in enumerate(raw_rows):
         row: list[str] = []
@@ -147,8 +163,9 @@ def _expand(raw_rows: list[list[tuple[str, int, int]]]) -> Table:
             row.append(pending.pop((row_index, column)))
             column += 1
         if row:
-            grid.append(row)
-    return Table(grid)
+            grid.append([_clean(text) for text in row])
+            line_grid.append([_cell_lines(text) for text in row])
+    return Table(grid, line_grid)
 
 
 def parse_blocks(document: str) -> list[Block]:
@@ -158,10 +175,10 @@ def parse_blocks(document: str) -> list[Block]:
     return parser.blocks
 
 
-_NUMBER = re.compile(r"^\(?-?[\d,]+(\.\d+)?\)?$")
+_NUMBER = re.compile(r"^\(?-?\d[\d,]*(\.\d+)?\)?$")
 _UNIT = re.compile(r"단위\s*[:：]?\s*(백만원|천원|억원|원)")
 _UNIT_SCALE = {"원": 1, "천원": 1_000, "백만원": 1_000_000, "억원": 100_000_000}
-_PERIOD = re.compile(r"\d{4}\s*[년.]|제\s*\d+\s*기|설립일")
+_PERIOD = re.compile(r"\d{4}\s*[년.]|제\s*\d+\s*(\([^)]*\)\s*)?(기|반기|분기)|설립일")
 _FINANCIAL_ITEMS = ("자산총계", "부채총계", "자본총계", "매출액", "영업수익", "당기순이익", "당기순손실")
 
 
@@ -184,6 +201,9 @@ class DemandGroup:
     ratio: float
 
 
+_DEMAND_ANCHOR = re.compile(r"수요예측\s*참여\s*내\s*역")
+
+
 def extract_demand_forecast(document: str) -> list[DemandGroup]:
     """최종 투자설명서의 '수요예측 참여내역' 표를 투자자 그룹별 건수·수량·경쟁률로 반환한다.
 
@@ -191,7 +211,7 @@ def extract_demand_forecast(document: str) -> list[DemandGroup]:
     """
     blocks = parse_blocks(document)
     for index, block in enumerate(blocks):
-        if block.kind == "table" or "수요예측 참여내역" not in block.text:
+        if block.kind == "table" or not _DEMAND_ANCHOR.search(block.text):
             continue
         for table in _tables_after(blocks, index, limit=3):
             groups = _demand_groups(table)
@@ -212,8 +232,30 @@ def _tables_after(blocks: list[Block], index: int, limit: int) -> list[Table]:
     return tables
 
 
+_PRICE_BUCKET = re.compile(r"\d[\d,]*원|가격미제시|밴드|확약")
+
+
+def _demand_label(cell: str) -> str:
+    """행·열 이름 정규화: '경쟁율'(오타)·'단순경쟁률'·'참여건수'·'참여기관수'·'수량(주)' 등을 건수·수량·경쟁률로 맞춘다."""
+    label = re.sub(r"\(.*?\)|\s", "", cell)
+    if "경쟁률" in label or "경쟁율" in label:
+        return "경쟁률"
+    if label.endswith("건수") or label.endswith("기관수"):
+        return "건수"
+    # '신청주량'은 원문 오타
+    if label.endswith("수량") or label.endswith("주식수") or label.endswith("주량"):
+        return "수량"
+    return label
+
+
 def _demand_groups(table: Table) -> list[DemandGroup]:
-    labels = [row[0].replace(" ", "") for row in table.rows]
+    labels = [_demand_label(row[0]) for row in table.rows]
+    # 참여내역 다음에 오는 '신청가격 분포' 표(행이 가격 구간)는 투자자 그룹 표가 아니다
+    if any(_PRICE_BUCKET.search(label) for label in labels):
+        return []
+    # 일부 wide 표는 행 이름이 '참여기관'(건수)·'전체'(수량)다
+    if "경쟁률" in labels and "건수" not in labels and "참여기관" in labels:
+        labels = [{"참여기관": "건수", "전체": "수량"}.get(label, label) for label in labels]
     if "건수" in labels and "수량" in labels:
         return _wide_demand_groups(table, labels)
     return _long_demand_groups(table)
@@ -242,18 +284,18 @@ def _wide_demand_groups(table: Table, labels: list[str]) -> list[DemandGroup]:
 
 def _long_demand_groups(table: Table) -> list[DemandGroup]:
     # 2010~2013년 형식: 행이 투자자 유형, 열이 참여건수·참여수량·(단순)경쟁률
-    header = [cell.replace(" ", "") for cell in table.rows[0]]
-    count_col = next((i for i, cell in enumerate(header) if "건수" in cell), None)
-    shares_col = next((i for i, cell in enumerate(header) if "수량" in cell or "주식수" in cell), None)
+    header = [_demand_label(cell) for cell in table.rows[0]]
+    count_col = next((i for i, cell in enumerate(header) if cell == "건수"), None)
+    shares_col = next((i for i, cell in enumerate(header) if cell == "수량"), None)
     if count_col is None or shares_col is None:
         return []
-    ratio_col = next((i for i, cell in enumerate(header) if "경쟁률" in cell), None)
+    ratio_col = next((i for i, cell in enumerate(header) if cell == "경쟁률"), None)
     has_label = count_col > 0
     data_rows = table.rows[1:]
     groups = []
     for row in data_rows:
         name = row[0] if has_label else "합계"
-        if name.replace(" ", "") == "합계" or len(data_rows) == 1:
+        if name.replace(" ", "") in {"합계", "계", "총계"} or len(data_rows) == 1:
             name = "합계"
         groups.append(DemandGroup(
             name=name,
@@ -305,9 +347,9 @@ def extract_summary_financials(document: str) -> list[FinancialValue]:
             context += " " + block.text
             unit = _find_unit(block.text) or unit
             continue
-        table = block.table
-        if table is None:
+        if block.table is None:
             continue
+        table = _split_multiline_rows(block.table)
         table_unit = _find_unit(" ".join(" ".join(row) for row in table.rows[:2]))
         if not _is_financial_table(table):
             unit = table_unit or unit
@@ -320,6 +362,33 @@ def extract_summary_financials(document: str) -> list[FinancialValue]:
         records.extend(_financial_records(table, basis, table_unit or unit))
         context = ""
     return records
+
+
+def _split_multiline_rows(table: Table) -> Table:
+    """항목 셀에 '자산총계/유동자산/비유동자산'처럼 여러 줄이 든 행을 줄마다 한 행으로 나눈다.
+
+    값 셀의 줄 수가 항목 줄 수와 같거나(끝의 빈 줄 생략 허용) 2줄 이상일 때만 줄을 맞추고,
+    '412,520195,523216,997'처럼 구분 없이 붙은 한 줄 값은 나눌 수 없으므로 빈칸으로 둔다.
+    """
+    if not table.lines:
+        return table
+    rows: list[list[str]] = []
+    for row, row_lines in zip(table.rows, table.lines):
+        labels = row_lines[0] if row_lines else []
+        multiline_values = any(
+            len(cell_lines) >= 2 and any(not math.isnan(parse_number(line)) for line in cell_lines)
+            for cell_lines in row_lines[1:]
+        )
+        if len([label for label in labels if label]) < 2 or not multiline_values:
+            rows.append(row)
+            continue
+        for index, label in enumerate(labels):
+            split_row = [label]
+            for cell_lines in row_lines[1:]:
+                aligned = len(cell_lines) == len(labels) or 2 <= len(cell_lines) < len(labels)
+                split_row.append(cell_lines[index] if aligned and index < len(cell_lines) else "")
+            rows.append(split_row)
+    return Table(rows)
 
 
 def _find_unit(text: str) -> str | None:
