@@ -27,6 +27,9 @@ class BuildDatasetTests(unittest.TestCase):
         self.assertEqual(row["log_demand_ratio"], "")
         self.assertEqual(row["kosdaq"], 1)
         self.assertAlmostEqual(row["log_offer_amount"], 13.815510557964274)  # log(1,000,000원)
+        # stale_financials=1(테스트 값 "1")이면 재무 변수는 결측, 다른 변수는 유지
+        self.assertTrue(all(row[column] == "" for column in build_dataset.STALE_FINANCIAL_COLUMNS))
+        self.assertEqual(row["price_revision"], "1")
 
 
 if __name__ == "__main__":

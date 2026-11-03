@@ -302,11 +302,11 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 | 기본 | `waiting_days` | 4.9 | 0 |
 | 기본 | `ipo_mkt_90d`, `ipo_mkt_90d_count` | 5.7 | 16 |
 | 기본 | `high_tech` | 4.6 | 0 |
-| 기본 | `roa_volatility`, `oi_volatility`, `volatility_years` | 4.7, 4.8 | 48, 50 |
+| 기본 | `roa_volatility`, `oi_volatility`, `volatility_years` | 4.7, 4.8 (`stale_financials` = 1이면 결측) | 70, 72 |
 | 확약 | `lockup_disclosed`, `lockup_ratio`, `lockup_3m_plus_ratio` | 5.1 | 확약률 253 (표 없음 237 + 산출 불가 16), 3개월 이상 257 |
-| 재무 | `fin_basis`, `fy_year`, `fy_combined`, `unit_inferred`, `year_inferred` | 6절 선택 정보 | `fy_year` 19 (연간 실적 없음) |
+| 재무 | `fin_basis`, `fy_year`, `fy_combined`, `unit_inferred`, `year_inferred` | 6절 선택 정보 | `fy_year` 43 (연간 실적 없음 19 + 원문 미해석 24) |
 | 재무 | `bs_age_months`, `stale_financials` | 6절 재무 시점 점검, 11절 | `bs_age_months` 4 |
-| 재무 | `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity` | 6절 | 4, 55, 29, 36, 27, 23, 23, 7 |
+| 재무 | `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity` | 6절 | 28, 78, 52, 60, 50, 46, 47, 31 (`stale_financials` = 1인 25건 포함) |
 
 아직 들어가지 않은 변수: 기관 배정 비율(4.3), 업력(4.4), VC 더미(4.5), 지수 수익률(4.10~4.11), 시장 과열도(4.12), 일반청약 경쟁률(5.4), 유통가능 물량 비율(5.5), 밴드 상단 이상 신청 비율(5.6).
 
@@ -324,7 +324,7 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 
 대상: 코디에스, 모베이스, 이글루시큐리티, 씨젠, 코프라, 케이맥, 티브이로직, 인터지스, 엔브이에이치코리아, 포시에스, 웹스, 덱스터, 유바이오로직스, 펄어비스, 신흥에스이씨, 아시아나IDT, 에코프로비엠, 라닉스, 엔바이오니아, 위더스제약, 일진하이솔루스, 퓨런티어, 에이텀, 나우로보틱스, 티엠씨.
 
-처리: 표본에는 남기고 `stale_financials`로 표시한다. 강건성 분석에서 이 종목을 제외한 결과를 함께 보고한다. 원문 표기 규칙을 넓혀 고칠 수 있으나 아직 하지 않았다.
+처리: 행은 표본에 남기고, `ipo_dataset.csv`에서 이 25건의 재무 변수(`fy_year`, `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity`, `roa_volatility`, `oi_volatility`, `volatility_years`)를 **결측으로 둔다**(오래된 값보다 결측이 안전하다). 공모가 수정률·확약률 등 재무 외 변수는 그대로 쓴다. 원래 값은 `ipo_financial_features.csv`에 남아 있다. 원문 표기 규칙을 넓혀 고칠 수 있으나 아직 하지 않았다(25건 중 원인을 원문으로 확인한 것은 5건).
 
 ### 11.2 재무 자료의 정밀도
 - 투자설명서 요약재무는 보통 연간 3개 연도만 제공하므로 ROA·영업이익 변동성은 2~3개 관측치의 표준편차다(원논문은 12개 분기).

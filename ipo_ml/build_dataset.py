@@ -38,6 +38,14 @@ SOURCES: list[tuple[str, list[str]]] = [
 ]
 
 
+# 원문 표기를 못 읽어 오래된 시점 값이 들어간 종목(stale_financials=1)은 재무 변수를 결측으로 둔다.
+# 틀린 값보다 결측이 안전하다. 행은 남기고 나머지 변수는 쓴다(docs/methodology.md 11.1)
+STALE_FINANCIAL_COLUMNS = [
+    "fy_year", "log_bs_total_assets", "revenue_growth", "roa", "operating_margin", "debt_to_equity",
+    "current_ratio", "loss_firm", "negative_equity", "roa_volatility", "oi_volatility", "volatility_years",
+]
+
+
 def _read(name: str) -> dict[str, dict[str, str]]:
     with (INTERIM / name).open(encoding="utf-8-sig") as file:
         rows = list(csv.DictReader(file))
@@ -76,6 +84,8 @@ def build() -> list[dict[str, object]]:
                 # 원천 파일마다 결측이 빈칸 또는 'nan'이라 빈칸으로 통일한다
                 value = data[code][column]
                 row.setdefault(column, "" if value.strip().lower() in _MISSING else value)
+        if row["stale_financials"] == "1":
+            row.update(dict.fromkeys(STALE_FINANCIAL_COLUMNS, ""))
         # 파생 열(docs/methodology.md 5.3, 5.8)
         row["kosdaq"] = int(row["market"] == "KOSDAQ")
         row["log_offer_amount"] = _log(str(float(row["offer_amount_thousand_won"]) * 1000))
