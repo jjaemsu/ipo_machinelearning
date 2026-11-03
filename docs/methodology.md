@@ -61,12 +61,13 @@ $$PR_i = \frac{P^{offer}_i - M^{orig}_i}{M^{orig}_i}, \qquad M^{orig}_i = \frac{
 - 결과: 942건 모두 원본 신고서에서 산출. 수요예측 중 밴드가 정정된 종목 27건은 정정 전 밴드를 쓴다. 분포: 평균 0.046, 중앙값 0.075, 최소 −0.55, 최대 0.54.
 - 코드·파일: `ipo_ml/price_band.py` → `price_band.csv`(`band_low`, `band_high`, `final_band_low`, `final_band_high`, `band_revised`, `price_revision`)
 
-### 4.2 Free Float Fraction (공모주식 비율) 🔶
+### 4.2 Free Float Fraction (공모주식 비율) ✅
 
 $$FF_i = \frac{\text{공모주식수}_i}{\text{상장주식수}_i} = \frac{\text{공모금액}_i / P^{offer}_i}{\text{최초 상장주식수}_i}$$
 
 - 원논문 정의: Shares_Offered / Shares_Outstanding(상장 직후).
-- 출처: KIND 신규상장기업현황(공모금액은 천원 단위, 최초 상장주식수).
+- 출처: KIND 신규상장기업현황(공모금액은 천원 단위, 최초 상장주식수). 공모주식수에는 신주모집과 구주매출이 모두 들어간다.
+- 결과: 942건, 최소 0.050, 중앙값 0.203, 최대 0.476. 코드·파일: `ipo_ml/basic_features.py` → `ipo_basic_features.csv`(`free_float`)
 
 ### 4.3 Institutional Holdings (기관 배정 비율) 🔶
 
@@ -87,31 +88,38 @@ $$Age_i = \text{상장연도}_i - \text{설립연도}_i$$
 - 정의: 투자설명서 '상장 후 유통제한(보호예수) 현황'에 벤처금융(창업투자회사·신기술사업금융업자 등) 보유 주식이 있으면 1, 아니면 0.
 - 보조 확인: 주주 이름에 `창업투자`·`벤처투자`·`신기술사업금융`이 들어가는지.
 
-### 4.6 High-tech Dummy 🔶
+### 4.6 High-tech Dummy ✅
 
 - 원논문: Loughran and Ritter (2004)의 SIC 코드(컴퓨터 하드웨어, 통신장비, 전자부품, 항법장비, 측정·제어기기, 의료기기, 통신, 소프트웨어).
 - 한국판: KIND 업종명(한국표준산업분류)을 같은 범위로 대응시킨다. 반도체·전자부품, 컴퓨터·주변장치, 통신·방송장비, 측정·시험·항해·제어기기, 의료용 기기, 전기통신업, 소프트웨어 개발·공급업, 컴퓨터 프로그래밍·시스템 통합, 자료처리·호스팅. 대응표는 코드에 둔다.
-- 원 기준에 없는 바이오는 포함하지 않는다.
+- 원 기준에 없는 바이오(의약품, 연구개발업 등)와 이차전지는 포함하지 않는다. 광학기기(SIC 3827)가 원 기준에 있어 '사진장비 및 광학기기 제조업'은 포함한다.
+- 업종은 KIND 신규상장기업현황의 업종(현재 기준)이다.
+- 결과: 942건 중 325건이 1. 대응표: `ipo_ml/basic_features.py`의 `HIGH_TECH_INDUSTRIES`(업종별 SIC 주석 포함)
 
-### 4.7 ROA Volatility 🔶
+### 4.7 ROA Volatility ✅
 
 $$ROAVol_i = \mathrm{SD}\left(\frac{NI_{i,t}}{TA_{i,t}}\right)_{t \in \text{투자설명서 연간 실적}}$$
 
 - 원논문: 직전 12개 분기 ROA(NIQ/ATQ)의 표준편차.
-- 한국 투자설명서 요약재무는 보통 연간 3개 연도만 제공하므로 연간 ROA의 표준편차로 계산한다. 연도가 2개 미만이면 결측. 관측치가 2~3개라 원논문보다 정밀도가 낮다(한계로 기술).
+- 한국 투자설명서 요약재무는 보통 연간 3개 연도만 제공하므로 연간 ROA의 표본표준편차($n-1$)로 계산한다. 관측치가 2~3개라 원논문보다 정밀도가 낮다(한계로 기술).
+- 사용 범위: 6절과 같은 재무 기준(연결/별도), 연간(12개월) 기간, 회계연도 $\le t-1$. $NI_t$와 $TA_t$는 같은 연도 값. 연도가 2개 미만이면 결측.
+- 결과: 887건 산출(사용 연도 수: 2년 240, 3년 478, 4년 이상 169, 2년 미만 55건은 결측). 중앙값 0.053, 최대 4.47. 자산이 작은 바이오 기업에서 상환전환우선주 평가손실로 순이익이 크게 흔들리면 값이 크게 나온다(이상치 처리는 모형 단계에서 정한다).
+- 파일: `ipo_basic_features.csv`(`roa_volatility`, `volatility_years`)
 
-### 4.8 Cash Flow Volatility (대체 정의) 🔶
+### 4.8 Cash Flow Volatility (대체 정의) ✅
 
 $$CFVol_i = \mathrm{SD}\left(\frac{OI_{i,t}}{TA_{i,t}}\right)_t$$
 
-- 요약재무에 영업현금흐름이 거의 없어 영업이익/총자산으로 대체한다(대체 정의임을 명시).
+- 요약재무에 영업현금흐름이 거의 없어 영업이익/총자산으로 대체한다(대체 정의임을 명시). 계산 범위는 4.7과 같다.
+- 결과: 885건, 중앙값 0.050, 최대 1.53. 파일: `ipo_basic_features.csv`(`oi_volatility`)
 
-### 4.9 Waiting Days 🔶
+### 4.9 Waiting Days ✅
 
 $$WD_i = \text{상장일}_i - \text{최초 원본 증권신고서 접수일}_i \;(\text{일})$$
 
 - 원논문: filing date부터 issue date까지 일수.
-- 접수일은 4.1에서 쓴 원본 신고서 접수번호(`original_filing_rcept_no`)의 앞 8자리.
+- 접수일은 4.1에서 쓴 원본 신고서 접수번호(`original_filing_rcept_no`)의 앞 8자리. 달력일 기준.
+- 결과: 942건, 최소 30일, 중앙값 43일, 최대 124일(원논문 평균 86일). 파일: `ipo_basic_features.csv`(`waiting_days`)
 
 ### 4.10~4.11 KOSPI·KOSDAQ 12개월 수익률 🔶
 
@@ -144,12 +152,13 @@ $$LU_i = \frac{\sum_{k} Q^{commit}_{i,k}}{Q^{demand}_i}, \qquad LU^{3M+}_i = \fr
 - 결과: 표본 942건 중 확약 표 705건, 확약률 산출 689건. 검증은 원문 비율 일치 379건, 표 합계 일치 305건, 검증 불가 4건(나머지 1건은 합계 − 미확약으로 대체). 분포: 평균 0.142, 중앙값 0.082, 최대 0.81.
 - 코드·파일: `ipo_ml/lockup.py` → `lockup.csv`(`lockup_ratio`, `lockup_3m_plus_ratio`, `lockup_disclosed`, `lockup_check`)
 
-### 5.2 Band Position (밴드 내 위치) 🔶
+### 5.2 Band Position (밴드 내 위치) ✅
 
 $$BP_i = \frac{P^{offer}_i - L^{orig}_i}{H^{orig}_i - L^{orig}_i}$$
 
 - $BP > 1$: 밴드 상단 초과, $BP < 0$: 하단 미만. 4.1의 최초 밴드를 쓴다.
 - 국내 선행연구(최연지, 연세대)의 '밴드비율'과 같은 정의다.
+- 결과: 942건, 최소 −3.5, 중앙값 1.0, 최대 3.5. 절댓값이 큰 값은 밴드 폭이 좁은데 공모가가 밴드를 크게 벗어난 경우다(예: 2024년 과열기 시지트로닉스 밴드 18,000~20,000원 → 공모가 25,000원). 파일: `ipo_basic_features.csv`(`band_position`)
 
 ### 5.3 Institutional Demand Ratio (기관 경쟁률) ✅
 
@@ -175,12 +184,14 @@ $$HD_i = \frac{\text{밴드 상단 이상 가격 신청수량} + \text{가격 �
 
 - 출처: 최종 투자설명서의 '수요예측 신청가격 분포' 표. 가격 미제시는 확정 공모가로 참여한 것으로 간주된다는 공시 문구에 따라 분자에 넣는다.
 
-### 5.7 Prior 90-day IPO Return (직전 90일 IPO 평균 수익률) 🔶
+### 5.7 Prior 90-day IPO Return (직전 90일 IPO 평균 수익률) ✅
 
 $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 90 \le d_j < d_i \,\}$$
 
-- 원논문 부록의 IPOmkt90days와 같은 정의. $S_i$가 비면 결측.
-- 집계 대상은 4.12와 같은 신규상장 범위.
+- 원논문 부록의 IPOmkt90days와 같은 정의. 달력일 90일, 상장일 당일 상장 종목은 제외한다.
+- 집계 대상: 1절 유니버스(970건, 모형 표본에서 결측으로 빠진 종목 포함) 중 첫날 수익률이 있는 종목.
+- 결측: $S_i$가 비거나, 창의 시작($d_i - 90$)이 자료 시작일 2010-01-01보다 앞서 창이 불완전한 경우(2010년 1~3월 상장 16건). 2000년대 상장 자료를 추가하면 채운다.
+- 결과: 926건, 중앙값 0.371, 최대 1.81(2024년 2월, 가격제한폭 확대 뒤 과열기). 파일: `ipo_basic_features.csv`(`ipo_mkt_90d`, `ipo_mkt_90d_count`)
 
 ### 5.8 기타 통제변수 ✅
 
