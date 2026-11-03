@@ -4,10 +4,12 @@ import unittest
 from ipo_ml.financials import (
     StandardRecord,
     build_features,
+    correct_units,
     filing_anchor_offset,
     freshness,
     ki_year_offsets,
     parse_period,
+    reclassify_off_cycle_annuals,
     standard_item,
 )
 
@@ -19,6 +21,51 @@ def record(item, value, basis="consolidated", kind="annual", year=2023, end_mont
         months=months or (12 if kind == "annual" else end_month), audited=1 if kind == "annual" else None,
         value=value, raw="", unit="원", unit_inferred=0, year_inferred=0,
     )
+
+
+def asset_row(code, raw, unit):
+    return {"stock_code": code, "item": "자산총계", "raw": raw, "unit": unit, "value": ""}
+
+
+class UnitCorrectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # 정상 종목 30개: 자산이 공모금액의 약 0.2~20배(실제 표본의 1~99% 범위)
+        self.rows = [asset_row(f"N{i:02d}", f"{round(10 * 100 ** (i / 29)):,}", "억원") for i in range(30)]
+        self.offers = {f"N{i:02d}": 50e8 for i in range(30)}
+
+    def test_impossible_declared_unit_is_corrected_when_one_unit_fits(self) -> None:
+        rows = self.rows + [
+            asset_row("KODM", "24,052,530", "원"),  # 원 표기인데 천원 값: 자산 240억, 공모 47억
+            asset_row("NANO", "40,320,582,119", "백만원"),  # 백만원으로 읽혔는데 원 값: 자산 403억, 공모 266억
+        ]
+        offers = {**self.offers, "KODM": 47e8, "NANO": 266.5e8}
+        self.assertEqual(correct_units(rows, offers), {("KODM", "원"): "천원", ("NANO", "백만원"): "원"})
+
+    def test_plausible_unit_is_kept(self) -> None:
+        # 자산이 공모금액의 0.09배(공모 규모가 큰 소형사)는 고치지 않는다
+        rows = self.rows + [asset_row("SMAL", "3,354", "백만원")]
+        self.assertEqual(correct_units(rows, {**self.offers, "SMAL": 383e8}), {})
+
+
+class OffCycleAnnualTests(unittest.TestCase):
+    def test_half_year_labelled_period_end_becomes_interim_and_opening_balance_is_dropped(self) -> None:
+        records = [
+            record("revenue", 2.73e9, year=2023, months=12),
+            record("revenue", 2.22e9, year=2024, end_month=6),  # '2024년 06월 30일 제9(당)기말'
+            record("total_assets", 5e9, year=2013, end_month=1),  # '2013.01.01(제5기말)' 기초 잔액
+        ]
+        records[1] = records[1].__class__(**{**records[1].__dict__, "period": "2024년 06월 30일제9(당)기말"})
+        records[2] = records[2].__class__(**{**records[2].__dict__, "period": "2013.01.01(제5기말)"})
+        fixed = reclassify_off_cycle_annuals(records)
+        self.assertEqual(len(fixed), 2)
+        self.assertEqual((fixed[1].period_kind, fixed[1].months), ("interim", 6))
+
+    def test_explicit_twelve_month_range_is_kept(self) -> None:
+        # 결산월을 3월에서 12월로 바꾼 회사의 '제22기(2012.4.1~2013.3.31)'
+        records = [record("revenue", 1.0, year=2013), record("revenue", 2.0, year=2014),
+                   record("revenue", 3.0, year=2013, end_month=3)]
+        records[2] = records[2].__class__(**{**records[2].__dict__, "period": "제22기(2012.4.1~2013.3.31)"})
+        self.assertEqual(reclassify_off_cycle_annuals(records)[2].period_kind, "annual")
 
 
 class ParsePeriodTests(unittest.TestCase):

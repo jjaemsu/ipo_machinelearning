@@ -15,6 +15,9 @@
 - 재무 항등식 검증 플래그(validation_flags.csv)가 붙은 기간의 재무상태표 값은 원문 오타이므로 결측으로 둔다.
 - 원문에 단위가 없는 종목은 자산총계 / 공모금액 비율이 다른 종목 분포 안에 드는 단위가 하나뿐일 때만
   그 단위를 쓰고 unit_inferred=1로 표시한다. 하나로 정해지지 않으면 결측이다.
+- 원문 단위로 자산총계 / 공모금액이 불가능한 범위(0.01배 미만, 1,000배 초과)이면 정상 분포에 드는 단위가 하나일 때
+  그 단위로 고친다(unit_inferred=1).
+- 결산월이 아닌 달의 '기말' 표기(범위 '~' 없음)는 중간기로 바꾸고, 결산 다음 날의 기초 잔액은 버린다.
 - 부호는 원문 숫자를 따른다. 항목명의 '손실'로 부호를 바꾸지 않는다(원문 항목명이 값과 안 맞는 경우가 있다).
 
 실행: python -m ipo_ml.financials  (dart_filings·build_sample 이후)
@@ -30,7 +33,7 @@ import math
 import re
 import statistics
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from ipo_ml.cache import PROJECT_ROOT
 from ipo_ml.dart_documents import parse_number
@@ -239,11 +242,78 @@ def infer_units(rows: list[dict[str, str]], offer_amounts: dict[str, float]) -> 
     return inferred
 
 
+# 원문 단위로 계산한 자산총계 / 공모금액이 이 범위 밖이면 단위 오표기로 본다(정상 표본의 0.1~99.9%는 약 0.08~95배)
+IMPOSSIBLE_ASSET_OFFER_RATIO = (0.01, 1000.0)
+
+
+def correct_units(rows: list[dict[str, str]], offer_amounts: dict[str, float]) -> dict[tuple[str, str], str]:
+    """원문 단위가 틀린 표: {(종목코드, 원문 단위): 고친 단위}.
+
+    원문 단위로 자산총계 / 공모금액이 불가능한 범위이고, 다른 단위 중 정상 분포(1~99%) 안에 드는 단위가
+    하나뿐일 때만 고친다(코디엠 '원' 표기인데 천원 값, 나노팀 '백만원'으로 읽혔는데 원 값).
+    """
+    ratios, declared = [], {}
+    for row in rows:
+        if standard_item(row["item"]) != "total_assets" or not offer_amounts.get(row["stock_code"]) or not row["unit"]:
+            continue
+        raw = parse_number(row["raw"])
+        if not raw > 0:
+            continue
+        ratio = raw * UNIT_SCALES[row["unit"]] / offer_amounts[row["stock_code"]]
+        # 정상 분포는 가능한 범위의 값으로만 만든다(오표기 값이 분포의 끝을 넓히지 않도록)
+        if IMPOSSIBLE_ASSET_OFFER_RATIO[0] <= ratio <= IMPOSSIBLE_ASSET_OFFER_RATIO[1]:
+            ratios.append(math.log10(ratio))
+        declared.setdefault((row["stock_code"], row["unit"]), (raw, ratio))
+    if len(ratios) < 20:
+        return {}
+    ratios.sort()
+    low, high = ratios[len(ratios) // 100], ratios[-(len(ratios) // 100) - 1]
+    corrections = {}
+    for (code, unit), (raw, ratio) in declared.items():
+        if IMPOSSIBLE_ASSET_OFFER_RATIO[0] <= ratio <= IMPOSSIBLE_ASSET_OFFER_RATIO[1]:
+            continue
+        fits = [other for other, scale in UNIT_SCALES.items()
+                if other != unit and low <= math.log10(raw * scale / offer_amounts[code]) <= high]
+        if len(fits) == 1:
+            corrections[(code, unit)] = fits[0]
+    return corrections
+
+
+def reclassify_off_cycle_annuals(records: list[StandardRecord]) -> list[StandardRecord]:
+    """결산월과 다른 달에 끝나는 '연간' 기간(기간 범위 '~' 표기 없음)을 바로잡는다.
+
+    '2024년 06월 30일 제9(당)기말'처럼 반기말에 '기말'이 붙어 연간으로 읽힌 열은 중간기(결산월부터 센 개월 수)로,
+    '2013.01.01(제5기말)'처럼 결산 다음 날의 기초 잔액은 버린다. 결산월은 그 종목 연간 기간의 최빈 종료월이다.
+    결산월을 바꾼 회사의 '2012.4.1~2013.3.31' 같은 범위 표기 연간은 그대로 둔다.
+    """
+    year_end: dict[str, int] = {}
+    by_stock: dict[str, Counter] = defaultdict(Counter)
+    for record in records:
+        if record.period_kind == "annual" and record.end_month is not None:
+            by_stock[record.stock_code][record.end_month] += 1
+    for code, counts in by_stock.items():
+        year_end[code] = counts.most_common(1)[0][0]
+    fixed = []
+    for record in records:
+        end = year_end.get(record.stock_code)
+        if (record.period_kind != "annual" or end is None or record.end_month in (None, end)
+                or re.search(r"[~∼～]", record.period)):
+            fixed.append(record)
+            continue
+        months = (record.end_month - end) % 12
+        if months == 1 and re.search(r"\.\s*0?1\s*\.\s*0?1\b|1월\s*1일", record.period):
+            continue  # 기초 잔액
+        fixed.append(replace(record, period_kind="interim", months=months, audited=None))
+    return fixed
+
+
 def standardize(
     rows: list[dict[str, str]],
     flagged: set[tuple[str, str, str]],
     inferred_units: dict[str, str],
+    unit_corrections: dict[tuple[str, str], str] | None = None,
 ) -> list[StandardRecord]:
+    unit_corrections = unit_corrections or {}
     periods_by_stock: dict[str, list[str]] = defaultdict(list)
     filing_dates: dict[str, str] = {}
     for row in rows:
@@ -278,6 +348,9 @@ def standardize(
         if not unit and code in inferred_units:
             unit, unit_inferred = inferred_units[code], 1
             value = parse_number(row["raw"]) * UNIT_SCALES[unit]
+        elif (code, unit) in unit_corrections:
+            unit, unit_inferred = unit_corrections[(code, unit)], 1
+            value = parse_number(row["raw"]) * UNIT_SCALES[unit]
         if item in STOCK_ITEMS and (code, row["basis"], row["period"]) in flagged:
             value = math.nan  # 원문 숫자 오타(자산 != 부채 + 자본)
         records.append(StandardRecord(
@@ -289,6 +362,7 @@ def standardize(
         ))
     if future_periods:
         print(f"  제출일 이후로 파싱된 기간을 버림: {sum(future_periods.values())}건 ({len(future_periods)}종목)")
+    records = reclassify_off_cycle_annuals(records)
     # 같은 기준·기간·항목은 먼저 나온 본 표 하나만 남긴다
     records.sort(key=lambda record: (record.stock_code, record.table_index))
     seen, unique = set(), []
@@ -471,7 +545,9 @@ def main() -> None:
     }
     flagged = identity_flag_keys(_read("validation_flags.csv"))
     inferred = infer_units(rows, offer_amounts)
-    records = standardize(rows, flagged, inferred)
+    corrections = correct_units(rows, offer_amounts)
+    print(f"  단위 교정: {len(corrections)}개 표 {corrections}")
+    records = standardize(rows, flagged, inferred, corrections)
     features = build_features(records)
     features_by_code = {row["stock_code"]: row for row in features}
     ordered = [features_by_code.get(code, {"stock_code": code}) for code in sample]
