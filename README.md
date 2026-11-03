@@ -80,7 +80,9 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs` → `financials` → `price_band` → `lockup` → `basic_features` → `build_dataset`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 942건이다. 변수 계산식·출처·시점 규칙·원논문과의 차이는 [docs/methodology.md](docs/methodology.md)에 정리한다(논문 방법론 작성용). 아직 나머지 설명변수 구성과 모델 학습은 하지 않았다.
 
 재무 변수 선택 규칙(`ipo_ml/financials.py`, 모든 값은 상장 전 마지막 투자설명서 요약재무에서 온다):
-- 연결 우선: 연결 재무(자산총계 또는 매출액)가 있으면 연결, 없으면 별도. 한 IPO 안에서는 한 기준만 쓴다(`fin_basis`).
+- 기준: 연간 손익이 있는 기준 중 최신 재무상태표 시점이 더 최근인 연결/별도를 쓴다(같으면 손익 연도가 최근인 기준, 그것도 같으면 연결). 한 IPO 안에서는 한 기준만 쓴다(`fin_basis`).
+- 분할 신설 등으로 한 회계연도가 두 기간으로 나뉘면 이어지는 두 기간(합 12개월)을 더해 연간으로 본다(`fy_combined`).
+- 재무 시점 점검: `stale_financials`=1은 원문 표기를 못 읽어 최신 열이 빠진 종목이다(25건, `docs/methodology.md` 11절).
 - 시점 값(자산·부채·자본, 접두어 `bs_`): 투자설명서의 가장 최근 시점(반기말·분기말 포함, `bs_period_end`).
 - 기간 값(매출·영업이익·순이익, 접두어 `fy_`): 마지막 연간(12개월) 회계연도 t-1(`fy_year`). 반기·분기 실적은 기간 길이가 회사마다 달라 쓰지 않는다.
 - 성장률은 연간끼리(t-1 / t-2), ROA는 같은 연도끼리(t-1 순이익 / t-1 연말 자산), 부채비율은 최신 시점(자본이 음수면 결측, `negative_equity`=1).

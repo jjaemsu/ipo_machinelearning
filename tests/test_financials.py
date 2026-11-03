@@ -5,6 +5,7 @@ from ipo_ml.financials import (
     StandardRecord,
     build_features,
     filing_anchor_offset,
+    freshness,
     ki_year_offsets,
     parse_period,
     standard_item,
@@ -99,6 +100,79 @@ class BuildFeaturesTests(unittest.TestCase):
         # ROA는 같은 연도끼리: 2023 순이익 / 2023년 말 자산
         self.assertAlmostEqual(row["roa"], 22.65 / 375.8)
         self.assertEqual(row["loss_firm"], 0)
+
+    def test_fresher_separate_statements_win_over_stale_consolidated(self) -> None:
+        # 오로스테크놀로지 2021: 연결은 2018년만, 별도는 2020년 9월 말까지
+        [row] = build_features([
+            record("total_assets", 50e9, year=2018), record("revenue", 30e9, year=2018), record("net_income", 1e9, year=2018),
+            record("total_assets", 80e9, basis="separate", kind="interim", year=2020, end_month=9),
+            record("total_assets", 70e9, basis="separate", year=2019),
+            record("revenue", 40e9, basis="separate", year=2019), record("net_income", 7e9, basis="separate", year=2019),
+            record("revenue", 30e9, basis="separate", year=2018),
+        ])
+        self.assertEqual((row["fin_basis"], row["bs_period_end"], row["fy_year"]), ("separate", "2020-09", 2019))
+        self.assertAlmostEqual(row["roa"], 0.1)
+        self.assertAlmostEqual(row["revenue_growth"], 40 / 30 - 1)
+
+    def test_same_balance_point_prefers_newer_annual_flows_then_consolidated(self) -> None:
+        # 이엠넷 2011: 두 기준 모두 2011년 6월 말까지 있지만 연결 손익은 2008년, 별도 손익은 2010년까지
+        stale = [
+            record("total_assets", 10e9, kind="interim", year=2011, end_month=6),
+            record("revenue", 5e9, year=2008),
+            record("total_assets", 9e9, basis="separate", kind="interim", year=2011, end_month=6),
+            record("revenue", 6e9, basis="separate", year=2010),
+        ]
+        [row] = build_features(stale)
+        self.assertEqual((row["fin_basis"], row["fy_year"]), ("separate", 2010))
+        # 시점과 손익 연도가 모두 같으면 연결
+        same = [record("total_assets", 10e9), record("revenue", 5e9),
+                record("total_assets", 9e9, basis="separate"), record("revenue", 4e9, basis="separate")]
+        [row] = build_features(same)
+        self.assertEqual(row["fin_basis"], "consolidated")
+
+    def test_basis_without_annual_flows_is_not_chosen(self) -> None:
+        # 별도 표에 최신 재무상태표만 있고 손익이 없으면 손익이 있는 연결을 쓴다
+        [row] = build_features([
+            record("total_assets", 10e9), record("revenue", 5e9),
+            record("total_assets", 9e9, basis="separate", kind="interim", year=2024, end_month=6),
+        ])
+        self.assertEqual((row["fin_basis"], row["fy_year"]), ("consolidated", 2023))
+
+    def test_split_fiscal_year_is_combined(self) -> None:
+        # LG에너지솔루션: 2020년 = 설립 전 1~11월 + 제1기 12월. 1~9월(9개월) 비교 열은 합치지 않는다
+        [row] = build_features([
+            record("total_assets", 19.94e12, year=2020),
+            record("total_assets", 23.61e12, kind="interim", year=2021, end_month=9),
+            record("revenue", 11.109e12, kind="interim", year=2020, end_month=11, months=11),
+            record("revenue", 1.461e12, kind="interim", year=2020, end_month=12, months=1),
+            record("revenue", 8.212e12, kind="interim", year=2020, end_month=9, months=9),
+            record("net_income", 0.0024e12, kind="interim", year=2020, end_month=11, months=11),
+            record("net_income", -0.4518e12, kind="interim", year=2020, end_month=12, months=1),
+            record("revenue", 8.396e12, year=2019), record("net_income", -0.4279e12, year=2019),
+        ])
+        self.assertEqual((row["fy_year"], row["fy_combined"]), (2020, 1))
+        self.assertAlmostEqual(row["fy_revenue"], 12.570e12)
+        self.assertAlmostEqual(row["roa"], -0.4494e12 / 19.94e12)
+        self.assertAlmostEqual(row["revenue_growth"], 12.570 / 8.396 - 1)
+
+    def test_non_contiguous_periods_are_not_combined(self) -> None:
+        # 1~9월 + 12월은 이어지지 않으므로 2020년 연간이 아니다 -> 마지막 연간은 2019년
+        [row] = build_features([
+            record("total_assets", 10e9, year=2019),
+            record("revenue", 9e9, kind="interim", year=2020, end_month=9, months=9),
+            record("revenue", 1e9, kind="interim", year=2020, end_month=12, months=1),
+            record("revenue", 8e9, year=2019),
+        ])
+        self.assertEqual((row["fy_year"], row["fy_combined"]), (2019, 0))
+
+    def test_freshness_flags(self) -> None:
+        # 제출 2024-10: 2024년 6월 말 재무상태표(4개월), 2023년 연간 손익 -> 정상
+        self.assertEqual(freshness("20241022000215", (2024, 6), 2023), (4, 0))
+        # 제출 2010-07인데 재무상태표가 2008년 말(19개월) -> 오래됨
+        self.assertEqual(freshness("20100720000001", (2008, 12), 2008), (19, 1))
+        # 제출 2022-01: 감사 전이므로 기대 연도는 2020. 2019년 손익이면 오래됨
+        self.assertEqual(freshness("20220114000408", (2021, 9), 2019), (4, 1))
+        self.assertEqual(freshness("20220114000408", (2021, 9), 2020), (4, 0))
 
     def test_negative_equity_has_no_debt_ratio(self) -> None:
         [row] = build_features([

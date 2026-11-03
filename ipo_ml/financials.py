@@ -1,7 +1,11 @@
 """투자설명서 요약재무(dart_summary_financials.csv)를 표준화하고 IPO당 1행의 재무 변수를 만든다.
 
 모든 값은 상장 전 마지막 투자설명서의 요약재무정보에서 온다(상장 후 정보 없음). 열 선택 규칙:
-- 연결 우선: 연결 재무(자산총계 또는 매출액)가 있으면 연결, 없으면 별도. 한 IPO 안에서는 한 기준만 쓴다.
+- 기준: 연결·별도 중 연간 손익이 있고 최신 재무상태표 시점이 더 최근인 기준(같으면 연간 손익이 더 최근인 기준,
+  그것도 같으면 연결).
+  한 IPO 안에서는 한 기준만 쓴다.
+- 분할 신설 등으로 한 회계연도가 두 기간(예: 1~11월 + 12월)으로 나뉘면 이어지는 두 기간의 합(12개월)을
+  그 연도의 연간 손익으로 본다(fy_combined=1).
 - 시점 값(자산·부채·자본 등 재무상태표 항목): 투자설명서의 가장 최근 시점(반기말·분기말 포함). 접두어 bs_
 - 기간 값(매출·영업이익·순이익 등 손익 항목): 마지막 연간(12개월) 회계연도 t-1. 접두어 fy_
   반기·분기 실적은 기간 길이가 회사마다 달라(3·6·9개월) 회사 간 비교가 안 되므로 쓰지 않는다.
@@ -305,6 +309,78 @@ def _ratio(numerator: float, denominator: float, positive_denominator: bool = Tr
     return numerator / denominator
 
 
+def _start_month(record: StandardRecord) -> int | None:
+    if record.end_month is None or record.months is None:
+        return None
+    return record.end_month - record.months + 1
+
+
+def annual_flows(records: list[StandardRecord]) -> tuple[dict[tuple[str, int], float], set[int]]:
+    """한 기준의 연간 손익 {(항목, 회계연도): 값}과 기간을 합산해 만든 연도.
+
+    연간(12개월) 값이 없는 연도에서, 같은 연도 안에 끊김 없이 이어지고 합이 12개월인 두 기간이 있으면 더한다.
+    분할 신설법인의 '설립 전 1~11월 + 제1기 12월'(LG에너지솔루션 2020) 같은 경우다.
+    """
+    flows: dict[tuple[str, int], float] = {}
+    for record in records:
+        if record.period_kind == "annual" and record.item in FLOW_ITEMS and record.fiscal_year is not None:
+            flows.setdefault((record.item, record.fiscal_year), record.value)
+    combined: set[int] = set()
+    interim = [record for record in records
+               if record.period_kind == "interim" and record.item in FLOW_ITEMS and _start_month(record) is not None]
+    for first in interim:
+        if (first.item, first.fiscal_year) in flows or _start_month(first) != 1:
+            continue
+        for second in interim:
+            if (second.item == first.item and second.fiscal_year == first.fiscal_year
+                    and _start_month(second) == first.end_month + 1 and first.months + second.months == 12):
+                flows[(first.item, first.fiscal_year)] = first.value + second.value
+                combined.add(first.fiscal_year)
+                break
+    return flows, combined
+
+
+def _latest_balance_point(records: list[StandardRecord]) -> tuple[int, int] | None:
+    points = [(record.fiscal_year, record.end_month) for record in records
+              if record.item == "total_assets" and record.fiscal_year is not None and record.end_month is not None]
+    return max(points) if points else None
+
+
+def choose_basis(records: list[StandardRecord]) -> str:
+    """연간 손익이 있는 기준 중 최신 재무상태표 시점이 더 최근인 기준. 같으면 연간 손익 연도가 더 최근인 기준,
+    그것도 같으면 연결. (최신 재무상태표만 있고 연간 손익이 없는 기준을 고르면 손익 변수가 모두 빠지므로 제외)
+
+    연결 표는 예전 연도만 있고 별도 표가 상장 직전 분기까지 있는 경우(종속회사를 처분해 연결 대상이
+    없어진 회사 등) 연결을 고르면 상장보다 1~2년 오래된 값이 되므로, 최신 정보를 우선한다.
+    """
+    def key(basis: str) -> tuple:
+        chosen = [record for record in records if record.basis == basis]
+        flows, _ = annual_flows(chosen)
+        return (bool(flows), _latest_balance_point(chosen) or (0, 0), max((year for _, year in flows), default=0),
+                basis == "consolidated")
+    return max(("consolidated", "separate"), key=key)
+
+
+# 재무 시점 점검: 투자설명서에는 보통 제출 3~5개월 전 분기·반기말 재무상태표가 실린다
+STALE_BALANCE_MONTHS = 7
+
+
+def freshness(rcept_no: str, bs_point: tuple[int, int] | None, fy: int | None) -> tuple[object, int]:
+    """(제출월 - 최신 재무상태표 월, 오래된 재무 플래그).
+
+    플래그 1: 재무상태표가 제출 7개월보다 오래됐거나, 연간 손익 연도가 제출 시점의 마지막 결산연도
+    (제출월이 4월 이후면 제출연도-1, 1~3월이면 감사 전이라 제출연도-2)보다 이전. 원문 표기를 못 읽어
+    최신 열이 빠진 경우를 잡는다(한계: 12월 결산이 아닌 회사는 기대 연도가 다를 수 있다).
+    """
+    if len(rcept_no) < 8:
+        return "", 0
+    year, month = int(rcept_no[:4]), int(rcept_no[4:6])
+    age = year * 12 + month - (bs_point[0] * 12 + bs_point[1]) if bs_point else ""
+    expected = year - 1 - (month < 4)
+    stale = (age != "" and age > STALE_BALANCE_MONTHS) or (fy is not None and fy < expected)
+    return age, int(stale)
+
+
 def build_features(records: list[StandardRecord]) -> list[dict[str, object]]:
     by_stock: dict[str, list[StandardRecord]] = defaultdict(list)
     for record in records:
@@ -313,17 +389,16 @@ def build_features(records: list[StandardRecord]) -> list[dict[str, object]]:
 
     features = []
     for code, stock_records in by_stock.items():
-        has_consolidated = any(
-            record.basis == "consolidated" and record.item in ("total_assets", "revenue") for record in stock_records
-        )
-        basis = "consolidated" if has_consolidated else "separate"
+        basis = choose_basis(stock_records)
         chosen = [record for record in stock_records if record.basis == basis]
 
         annual = [record for record in chosen if record.period_kind == "annual"]
-        fy_years = sorted({record.fiscal_year for record in annual if record.item in FLOW_ITEMS}, reverse=True)
-        fy = fy_years[0] if fy_years else None
+        flows, combined_years = annual_flows(chosen)
+        fy = max((year for _, year in flows), default=None)
 
         def annual_value(item: str, year: int | None) -> float:
+            if item in FLOW_ITEMS:
+                return flows.get((item, year), math.nan)
             match = [record for record in annual if record.item == item and record.fiscal_year == year]
             return match[0].value if match else math.nan
 
@@ -351,6 +426,9 @@ def build_features(records: list[StandardRecord]) -> list[dict[str, object]]:
             "bs_period_end": f"{bs_year}-{bs_month:02d}" if bs_year else "",
             "fy_year": fy or "",
             "fy_audited": "" if fy_audited is None else fy_audited,
+            "fy_combined": int(fy in combined_years),
+            **dict(zip(("bs_age_months", "stale_financials"),
+                       freshness(chosen[0].rcept_no, (bs_year, bs_month) if bs_year else None, fy))),
             "unit_inferred": int(any(record.unit_inferred for record in chosen)),
             "year_inferred": int(any(record.year_inferred for record in chosen)),
             "bs_total_assets": assets,

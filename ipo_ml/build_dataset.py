@@ -31,7 +31,7 @@ SOURCES: list[tuple[str, list[str]]] = [
     ]),
     ("lockup.csv", ["lockup_disclosed", "lockup_ratio", "lockup_3m_plus_ratio"]),
     ("ipo_financial_features.csv", [
-        "fin_basis", "fy_year", "unit_inferred", "year_inferred",
+        "fin_basis", "fy_year", "fy_combined", "bs_age_months", "stale_financials", "unit_inferred", "year_inferred",
         "log_bs_total_assets", "revenue_growth", "roa", "operating_margin", "debt_to_equity", "current_ratio",
         "loss_firm", "negative_equity",
     ]),
