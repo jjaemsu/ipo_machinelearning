@@ -164,7 +164,7 @@ $$BP_i = \frac{P^{offer}_i - L^{orig}_i}{H^{orig}_i - L^{orig}_i}$$
 
 $$\log(1 + CR_i), \qquad CR_i = \text{수요예측 경쟁률}$$
 
-- 출처: 최종 투자설명서 수요예측 참여내역의 합계 경쟁률. 2010~2011년 일부(22건)는 원문에 경쟁률이 없어 결측(처리 방법 미정).
+- 출처: 최종 투자설명서 수요예측 참여내역의 합계 경쟁률. 2010~2011년 일부(23건)는 원문에 경쟁률이 없어 결측(처리 방법 미정).
 
 ### 5.4 Retail Subscription Ratio (일반청약 경쟁률) 🔶
 
@@ -256,4 +256,33 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 
 - 기준모형 OLS, 비교모형 XGBoost 등(원논문은 XGBoost가 가장 우수: established 변수 표본 외 $R^2$ = 0.804).
 - 원논문처럼 rolling window로 학습·예측하고 표본 외 $R^2$와 변수 중요도를 보고한다. 창 길이와 분할은 미정.
-- 목표변수 형태(연속/구간)와 결측 처리(확약률 2010~2013 결측, 경쟁률 22건 결측)는 미정.
+- 목표변수 형태(연속/구간)와 결측 처리(확약률 2010~2013 결측, 경쟁률 23건 결측)는 미정.
+
+## 10. 통합 데이터셋 `ipo_dataset.csv` 열 사전
+
+`python -m ipo_ml.build_dataset`이 모형용 파일 다섯 개를 종목코드로 합친다(942행, 45열). 결측은 모두 빈칸이다.
+
+| 구분 | 열 | 정의(절) | 결측 |
+|---|---|---|---|
+| 식별 | `stock_code`, `name`, `market`, `listing_date`, `industry`, `underwriter` | KIND 신규상장기업현황 | `industry` 2 (AJ렌터카, AJ네트웍스: KIND 업종 공란) |
+| 목표 | `first_day_return` | 3절 | 0 |
+| 제도 | `post_2023_price_limit` | 5.8 | 0 |
+| 공모 | `offer_price`, `offer_amount_thousand_won`, `listed_shares` | KIND | 0 |
+| 공모 | `log_offer_amount` | $\log(\text{공모금액, 원})$, 5.8 | 0 |
+| 공모 | `kosdaq` | KOSDAQ = 1, 5.8 | 0 |
+| 수요예측 | `demand_total_count`, `demand_total_shares`, `demand_total_ratio` | 최종 투자설명서 수요예측 참여내역 | 경쟁률 23 |
+| 수요예측 | `log_demand_ratio` | $\log(1 + CR)$, 5.3 | 23 |
+| 밴드 | `band_low`, `band_high` | 최초 희망공모가 밴드, 4.1 | 0 |
+| 밴드 | `band_revised` | 최초 밴드 ≠ 최종 투자설명서 밴드 | 25 (최종 투자설명서에서 밴드 표기를 찾지 못함) |
+| 밴드 | `price_revision` | 4.1 | 0 |
+| 밴드 | `band_position` | 5.2 | 0 |
+| 기본 | `free_float` | 4.2 | 0 |
+| 기본 | `waiting_days` | 4.9 | 0 |
+| 기본 | `ipo_mkt_90d`, `ipo_mkt_90d_count` | 5.7 | 16 |
+| 기본 | `high_tech` | 4.6 | 0 |
+| 기본 | `roa_volatility`, `oi_volatility`, `volatility_years` | 4.7, 4.8 | 55, 57 |
+| 확약 | `lockup_disclosed`, `lockup_ratio`, `lockup_3m_plus_ratio` | 5.1 | 확약률 253 (표 없음 237 + 산출 불가 16), 3개월 이상 257 |
+| 재무 | `fin_basis`, `fy_year`, `unit_inferred`, `year_inferred` | 6절 선택 정보 | `fy_year` 26 (연간 실적 없음) |
+| 재무 | `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity` | 6절 | 4, 62, 37, 43, 28, 22, 30, 7 |
+
+아직 들어가지 않은 변수: 기관 배정 비율(4.3), 업력(4.4), VC 더미(4.5), 지수 수익률(4.10~4.11), 시장 과열도(4.12), 일반청약 경쟁률(5.4), 유통가능 물량 비율(5.5), 밴드 상단 이상 신청 비율(5.6).

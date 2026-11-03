@@ -48,6 +48,7 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 - `ipo_ml/validate_outputs.py`: 결과를 숫자 관계로 검증해 `validation_flags.csv`에 남긴다(재무 항등식, 수요예측 수량/경쟁률 대비 공모주식수, 가격제한폭 범위, 공모가 일치, 투자설명서 접수일 <= 상장일, 종목코드 중복). 실행: `python -m ipo_ml.validate_outputs`
 - `ipo_ml/price_band.py`: 정정 전 원본 증권신고서에서 최초 희망공모가 밴드를 뽑아 공모가 수정률(price revision)을 만든다(`price_band.csv`). 실행: `python -m ipo_ml.price_band`
 - `ipo_ml/basic_features.py`: 수집 자료로 바로 계산하는 변수(공모주식 비율, 상장까지 기간, 밴드 내 위치, 직전 90일 IPO 평균 수익률, 기술업종 더미, ROA·영업이익 변동성)를 만든다(`ipo_basic_features.csv`). 실행: `python -m ipo_ml.basic_features`
+- `ipo_ml/build_dataset.py`: 모형용 파일을 종목코드로 합쳐 IPO당 1행 `ipo_dataset.csv`를 만든다(열 정의는 `docs/methodology.md` 10절). 실행: `python -m ipo_ml.build_dataset`
 - `ipo_ml/lockup.py`: 최종 투자설명서의 의무보유 확약 신청내역에서 확약률(신청 기준)을 만들고 원문 비율과 대조한다(`lockup.csv`). 실행: `python -m ipo_ml.lockup`
 - `notebooks/01_validate_ipo_master.ipynb`: KIND 조회를 공통 캐시 클라이언트로 연결
 
@@ -76,7 +77,7 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs` → `financials` → `price_band` → `lockup` → `basic_features`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 942건이다. 변수 계산식·출처·시점 규칙·원논문과의 차이는 [docs/methodology.md](docs/methodology.md)에 정리한다(논문 방법론 작성용). 아직 나머지 설명변수 구성과 모델 학습은 하지 않았다.
+수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs` → `financials` → `price_band` → `lockup` → `basic_features` → `build_dataset`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 942건이다. 변수 계산식·출처·시점 규칙·원논문과의 차이는 [docs/methodology.md](docs/methodology.md)에 정리한다(논문 방법론 작성용). 아직 나머지 설명변수 구성과 모델 학습은 하지 않았다.
 
 재무 변수 선택 규칙(`ipo_ml/financials.py`, 모든 값은 상장 전 마지막 투자설명서 요약재무에서 온다):
 - 연결 우선: 연결 재무(자산총계 또는 매출액)가 있으면 연결, 없으면 별도. 한 IPO 안에서는 한 기준만 쓴다(`fin_basis`).
