@@ -61,7 +61,7 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 
 저장소에는 코드와 파서 테스트용 샘플(`data/raw/sample/`)만 올라간다. 아래 항목은 각자 로컬에서 준비한다.
 
-1. **Python 3.12 가상환경**: `ipo_ml` 패키지와 테스트는 표준 라이브러리만 사용한다. 노트북에는 `requirements.txt`의 패키지가 필요하다.
+1. **Python 3.12 가상환경**: 수집·변수 모듈과 그 테스트는 표준 라이브러리만 사용한다. 지수 다운로드(`market_index`), 모형(`modeling`)과 노트북에는 `requirements.txt`의 패키지(pandas, FinanceDataReader, scikit-learn, xgboost)가 필요하다.
 
    ```powershell
    python -m venv .venv

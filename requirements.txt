@@ -1,4 +1,4 @@
-# ipo_ml and tests use only the standard library; these are for notebooks, index download (market_index) and modeling.
+# Collection modules use only the standard library; these are for notebooks, index download (market_index) and modeling (modeling.py, tests/test_modeling.py).
 pandas>=2.0,<3
 finance-datareader>=0.9
 ipykernel>=6.0
