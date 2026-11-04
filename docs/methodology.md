@@ -394,12 +394,12 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 
 | 모형 | 변수 | 개수 |
 |---|---|---|
-| A. 원논문 established 복제(한국판) | `price_revision`, `free_float`, `lockup_ratio`, `lockup_disclosed`, `firm_age`, `vc_backed`, `high_tech`, `roa_volatility`, `oi_volatility`, `waiting_days`, `kospi_return_12m`, `kosdaq_return_12m`, `market_heat` | 13 |
+| A. 원논문 established 복제(한국판) | `price_revision`, `free_float`, `lockup_ratio`, `firm_age`, `vc_backed`, `high_tech`, `roa_volatility`, `oi_volatility`, `waiting_days`, `kospi_return_12m`, `kosdaq_return_12m`, `market_heat` | 12 |
 | B. A + 한국 확장 | `log_demand_ratio`, `log_retail_subscription_ratio`, `institution_allocation`, `high_price_demand`, `tradable_ratio`, `ipo_mkt_90d`, `log_offer_amount`, `kosdaq`, `post_2023_price_limit` | +9 |
 | C. B + 재무(원논문 accounting 변수의 한국판) | `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity` | +8 |
 
-- 설명변수로 쓰지 않는 열: 식별 정보(`stock_code`, `name`, `listing_date`, `industry`, `underwriter`, `market`), 원값·중간값(`offer_price`, `offer_amount_thousand_won`, `listed_shares`, `demand_total_*`, `band_low`, `band_high`, `retail_subscription_ratio`(log 사용), `ipo_count_90d`, `lockup_3m_plus_ratio`, `volatility_years`), 검증 표시(`band_revised`, `fin_basis`, `fy_year`, `fy_combined`, `bs_age_months`, `stale_financials`, `unit_inferred`, `year_inferred`).
-- **Institutional Holdings의 한국판은 확약률(`lockup_ratio`, 공시 더미 `lockup_disclosed`)로 한다.** 원논문 정의(상장 후 첫 분기 말 13F 기관 보유 / 공모주식수)는 상장 후 정보라 원논문이 표방한 사전 정보 예측과 맞지 않는다(look-ahead). 확약률은 '기관이 상장 후에도 보유하는가'라는 같은 개념을 상장 전에 공시되는 값으로 잰다. 분모(신청수량)와 기간(15일~6개월 약속)은 다르다. 기관 배정 비율(`institution_allocation`)은 제도상 60~80%로 거의 고정되어 모형 B의 확장 변수로 둔다.
+- 설명변수로 쓰지 않는 열: 식별 정보(`stock_code`, `name`, `listing_date`, `industry`, `underwriter`, `market`), 원값·중간값(`offer_price`, `offer_amount_thousand_won`, `listed_shares`, `demand_total_*`, `band_low`, `band_high`, `retail_subscription_ratio`(log 사용), `ipo_count_90d`, `lockup_3m_plus_ratio`, `volatility_years`), 검증 표시(`lockup_disclosed`, `band_revised`, `fin_basis`, `fy_year`, `fy_combined`, `bs_age_months`, `stale_financials`, `unit_inferred`, `year_inferred`).
+- **Institutional Holdings의 한국판은 확약률(`lockup_ratio`)로 한다.** 2014년 이전 등 확약 표가 없는 종목은 결측으로 둔다(공시 더미는 쓰지 않음, 연구자 결정). 원논문 정의(상장 후 첫 분기 말 13F 기관 보유 / 공모주식수)는 상장 후 정보라 원논문이 표방한 사전 정보 예측과 맞지 않는다(look-ahead). 확약률은 '기관이 상장 후에도 보유하는가'라는 같은 개념을 상장 전에 공시되는 값으로 잰다. 분모(신청수량)와 기간(15일~6개월 약속)은 다르다. 기관 배정 비율(`institution_allocation`)은 제도상 60~80%로 거의 고정되어 모형 B의 확장 변수로 둔다.
 - 원논문의 Market Heat Degree도 당해 분기 IPO 건수를 써서 해당 종목보다 뒤에 상장한 IPO가 들어간다. 본 연구는 상장일 직전 90일로 바꿨다(4.12).
 - `band_position`은 `price_revision`과 상관이 0.95(같은 공모가·밴드로 만듦)라 넣지 않는다. 강건성 분석에서 `price_revision` 대신 넣어 본다.
 - 모든 설명변수는 상장일 장 시작 전에 공개된 정보다(2절). 일반청약 경쟁률은 상장 2~5일 전에 끝나는 청약 결과다.
@@ -455,3 +455,13 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 - 원논문과 정의가 같은 변수(공모가 수정률, 시장 과열도, 업력, 공모주식 비율)는 분포가 원논문과 비슷하고, 정의가 다른 변수(기관 보유, 상장까지 기간, 변동성)는 차이의 원인이 제도·자료 차이로 설명된다.
 - 첫날 수익률과의 관계 방향은 원논문이 중요하다고 본 변수(공모가 수정률, 시장 수익률, 기관 보유)와 국내 선행연구 변수(경쟁률, 확약률)에서 모두 기대와 같다.
 - 업력·기술업종은 기대와 반대지만 상관이 0.05 수준으로 매우 약하다. 모형 결과 해석에서 언급한다.
+
+### 12.6 재무 변수 미래 정보(look-ahead) 검사
+
+무작위 100건과 전체 942건에 같은 검사를 했다(모두 위반 0건).
+- 재무 값의 출처 공시가 상장일 이전에 접수된 최종 투자설명서 하나뿐인지(다른 공시·상장 후 보고서 사용 0건).
+- 최신 재무상태표 시점(월말)이 투자설명서 제출일보다 앞인지.
+- 손익 기준 회계연도의 결산일이 투자설명서 제출일보다 앞인지.
+- 부채비율·매출 성장률·유동비율·영업이익률을 원값으로 다시 계산해 일치하는지, 데이터셋 값이 재무 파일 값과 같은지(ROA는 같은 연도 말 자산이 재무 변수 파일에 없어 8.1절 부호 검사로 대신).
+- 최신 재무상태표 기준월 1일부터 상장일까지 최소 65일, 중앙값 153일.
+재무 변수는 모두 상장 전 공시된 투자설명서 요약재무에서만 오므로 상장 후 정보가 섞이지 않는다.
