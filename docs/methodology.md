@@ -384,3 +384,72 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 - 일반청약 경쟁률은 공모가 확정 뒤 상장 2~5일 전에 끝나는 청약 결과다(상장일 수익률 예측에는 사전 정보). 첫날 수익률과의 상관(0.50)이 가장 크다.
 - VC 더미는 '벤처금융 및 전문투자자' 묶음 표기 때문에 넓게 잡힐 수 있다.
 - 일반청약 경쟁률·밴드 상단 이상 신청 비율·기관 경쟁률·공모가 수정률은 서로 상관이 0.5~0.7이다.
+
+## 12. 모형 변수 선정과 타당성 검사
+
+### 12.1 사용할 데이터셋과 변수
+
+- 파일: `data/interim/ipo_dataset.csv` (942행 59열, 종목당 1행). 목표변수 `first_day_return`.
+- 변수 묶음(원논문 구성을 따라 단계적으로 넣는다):
+
+| 모형 | 변수 | 개수 |
+|---|---|---|
+| A. 원논문 established 복제 | `price_revision`, `free_float`, `institution_allocation`, `firm_age`, `vc_backed`, `high_tech`, `roa_volatility`, `oi_volatility`, `waiting_days`, `kospi_return_12m`, `kosdaq_return_12m`, `market_heat` | 12 |
+| B. A + 한국 확장 | `log_demand_ratio`, `log_retail_subscription_ratio`, `lockup_ratio`, `lockup_disclosed`, `high_price_demand`, `tradable_ratio`, `ipo_mkt_90d`, `log_offer_amount`, `kosdaq`, `post_2023_price_limit` | +10 |
+| C. B + 재무(원논문 accounting 변수의 한국판) | `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity` | +8 |
+
+- 설명변수로 쓰지 않는 열: 식별 정보(`stock_code`, `name`, `listing_date`, `industry`, `underwriter`, `market`), 원값·중간값(`offer_price`, `offer_amount_thousand_won`, `listed_shares`, `demand_total_*`, `band_low`, `band_high`, `retail_subscription_ratio`(log 사용), `ipo_count_90d`, `lockup_3m_plus_ratio`, `volatility_years`), 검증 표시(`band_revised`, `fin_basis`, `fy_year`, `fy_combined`, `bs_age_months`, `stale_financials`, `unit_inferred`, `year_inferred`).
+- `band_position`은 `price_revision`과 상관이 0.95(같은 공모가·밴드로 만듦)라 넣지 않는다. 강건성 분석에서 `price_revision` 대신 넣어 본다.
+- 모든 설명변수는 상장일 장 시작 전에 공개된 정보다(2절). 일반청약 경쟁률은 상장 2~5일 전에 끝나는 청약 결과다.
+
+### 12.2 원논문(Colak, Fu, Hasan 2025, Table 3 Panel B)과 기술통계 비교
+
+| 변수 | 원논문 평균(표준편차) | 한국 표본 평균(표준편차), 중앙값 | 판단 |
+|---|---|---|---|
+| 첫날 수익률(%) | 19.89 (38.29) | 43.4 (60.6), 26.2 | 한국이 높다. 2023-06-26 이전만 38.6 (51.6). 국내 선행연구(평균 약 28%, 표준편차 약 36%)보다 높은 것은 2020~2021년·2023년 이후 과열기(연평균 61~77%)가 포함되기 때문이다. 2010~2019년 연평균 25~48%는 선행연구 수준과 맞다. |
+| Age(년) | 15.65 (19.72) | 15.0 (9.7), 13 | 평균이 비슷하다. 한국은 법인 설립일 기준이라 최대값이 작다. |
+| HighTech | 0.50 | 0.35 | 미국 표본(닷컴 시기 포함)보다 낮다. 바이오를 넣지 않은 영향. |
+| VC | 0.42 | 0.57 | 코스닥 중심 표본이라 높다(KOSDAQ 57%, KOSPI 소수). |
+| PriceRevision | 0.00 (0.19) | 0.046 (0.176) | 표준편차가 거의 같다. 한국은 밴드 상단 이상 확정이 많아 평균이 양수. |
+| MarketHeatDegree | 1.14 (0.48) | 1.11 (0.48) | 거의 같다. |
+| 시장 12개월 수익률(%) | S&P500 14.61, Nasdaq 23.20 | KOSPI 7.5, KOSDAQ 5.7 | 표본 기간 한국 지수 상승률이 낮았던 차이. |
+| CashFlowVolatility | 0.07 (0.07) | 0.09 (0.15), 0.05 (영업이익/자산 대체) | 중앙값은 비슷, 꼬리는 소형 바이오 때문에 길다. |
+| ROAVolatility | 0.04 (0.06) | 0.14 (0.31), 0.05 | 중앙값은 비슷. 연간 2~3개 관측치·소형 적자 기업 때문에 꼬리가 길다. |
+| WaitingDays | 86.0 (79.4) | 48.0 (12.7), 43 | 한국은 증권신고서 효력 발생(15영업일)·수요예측 일정이 정형화되어 짧고 편차가 작다. |
+| InstitutionalHolding | 0.24 (0.19) | 0.70 (0.07) | 개념이 다르다(원논문: 상장 후 13F 보유, 한국: 기관 최초 배정 비율). 한국 값은 제도상 배정 비율이라 분산이 작다. |
+| FreeFloatFraction | 0.28 (0.13) | 0.21 (0.07) | 같은 정의(공모주식수/상장주식수). 한국이 조금 낮다. |
+
+### 12.3 첫날 수익률과의 관계 방향(단순 상관, 피어슨 / 스피어만)
+
+원논문 SHAP 해석과 국내 선행연구의 방향과 비교했다(단순 상관이라 다른 변수를 통제하지 않은 값이다).
+
+| 변수 | 한국 표본 | 기대 방향(근거) | 일치 |
+|---|---|---|---|
+| price_revision | +0.32 / +0.37 | + (원논문 VI 1위, Hanley 1993 부분조정) | 일치 |
+| kosdaq_return_12m, kospi_return_12m | +0.20 / +0.19, +0.17 / +0.11 | + (원논문 Nasdaq 수익률 높을 때 수익률 높음) | 일치 |
+| institution_allocation | −0.06 / −0.08 | − (원논문 기관 보유 낮을 때 수익률 높음) | 방향 일치(약함) |
+| free_float | 0.00 / +0.02 | 비선형(원논문: 0.2 미만에서 +) | 단순 상관으로는 판단 불가. 0.2 미만 평균 41.3%, 이상 45.1% |
+| ipo_mkt_90d | +0.29 / +0.24 | + (IPO 시장 과열, Lowry and Schwert 2002) | 일치 |
+| market_heat | +0.02 / −0.02 | + | 약함(건수 기반 과열도는 한국에서 설명력이 작다) |
+| log_demand_ratio | +0.40 / +0.44 | + (국내 선행연구: 기관경쟁률) | 일치 |
+| log_retail_subscription_ratio | +0.42 / +0.54 | + (Kim 2011: 청약경쟁률) | 일치 |
+| lockup_ratio | +0.42 / +0.47 | + (국내 선행연구: 의무보유확약) | 일치 |
+| high_price_demand | +0.34 / +0.52 | + (기관 수요 강도) | 일치 |
+| tradable_ratio | −0.26 / −0.25 | − (상장 직후 매도 가능 물량) | 일치 |
+| log_offer_amount, log_bs_total_assets | −0.08 / −0.15, −0.09 / −0.12 | − (규모가 클수록 정보 비대칭 작음) | 일치 |
+| firm_age | +0.05 / +0.07 | − (Loughran and Ritter 2004) | 불일치(약함). 설립일 기준 업력의 한계와 한국 공모주 수익률이 수급 요인에 좌우되는 점으로 해석 |
+| high_tech | −0.05 / −0.04 | + (미국 기술주) | 불일치(약함). 바이오 제외 정의와 한국 기술특례 바이오의 높은 비중 영향 |
+| waiting_days | +0.08 / +0.05 | 문헌상 혼재 | 약함 |
+| vc_backed, 재무 변수 | \|r\| < 0.07 | 문헌상 혼재 | 약함 |
+
+### 12.4 국내 선행연구(최연지, 연세대)와 비교
+
+- 밴드비율(= `band_position`): 선행연구 중앙값 1, 범위 −5~4 / 한국 표본 중앙값 1.0, 범위 −3.5~3.5. 일치.
+- 의무보유확약(%): 선행연구 평균 10, 중앙값 0(미공시를 0으로 포함) / 한국 표본 평균 14.2, 중앙값 8.2(공시 종목만, 미공시는 결측). 미공시 처리 차이를 고려하면 같은 수준.
+- 선행연구는 SPAC을 표본에 넣어(기관경쟁률 중앙값 0) 경쟁률 분포를 직접 비교하기 어렵다. 이 연구는 SPAC을 제외했다.
+
+### 12.5 판단
+
+- 원논문과 정의가 같은 변수(공모가 수정률, 시장 과열도, 업력, 공모주식 비율)는 분포가 원논문과 비슷하고, 정의가 다른 변수(기관 보유, 상장까지 기간, 변동성)는 차이의 원인이 제도·자료 차이로 설명된다.
+- 첫날 수익률과의 관계 방향은 원논문이 중요하다고 본 변수(공모가 수정률, 시장 수익률, 기관 보유)와 국내 선행연구 변수(경쟁률, 확약률)에서 모두 기대와 같다.
+- 업력·기술업종은 기대와 반대지만 상관이 0.05 수준으로 매우 약하다. 모형 결과 해석에서 언급한다.
