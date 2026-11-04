@@ -128,13 +128,15 @@ $$WD_i = \text{상장일}_i - \text{최초 원본 증권신고서 접수일}_i \
 - 접수일은 4.1에서 쓴 원본 신고서 접수번호(`original_filing_rcept_no`)의 앞 8자리. 달력일 기준.
 - 결과: 942건, 최소 30일, 중앙값 43일, 최대 124일(원논문 평균 86일). 파일: `ipo_basic_features.csv`(`waiting_days`)
 
-### 4.10~4.11 KOSPI·KOSDAQ 12개월 수익률 🔶
+### 4.10~4.11 KOSPI·KOSDAQ 12개월 수익률 ✅
 
 $$MR^{m}_i = \frac{I^{m}_{d_i - 1}}{I^{m}_{d_i - 12M}} - 1, \quad m \in \{\text{KOSPI}, \text{KOSDAQ}\}$$
 
 - $d_i - 1$: 상장일 전 거래일, $d_i - 12M$: 그 12개월 전 거래일(휴장이면 직전 거래일).
 - 원논문: S&P500·Nasdaq의 상장 전 12개월 보유수익률.
-- 지수 자료원은 미정(한국은행 ECOS 또는 KRX 정보데이터시스템).
+- 자료원: FinanceDataReader(KS11, KQ11) 일별 종가를 `data/raw/index/`에 저장해 사용. pykrx 1.2.9는 KRX 로그인이 필요해 쓰지 않았다. yfinance(^KS11, ^KQ11)와 2008-12~2025-12 일별 종가를 대조한 결과 KOSDAQ 전부 일치, KOSPI 최대 0.58% 차이(1% 초과 0일).
+- 결과: 942건. KOSPI 중앙값 +3.4%(−30.7%~+102.7%), KOSDAQ 중앙값 +0.9%(−33.4%~+113.2%).
+- 코드·파일: `ipo_ml/market_index.py` → `market_returns.csv`(`kospi_return_12m`, `kosdaq_return_12m`)
 
 ### 4.12 Market Heat Degree 🔶
 
@@ -300,7 +302,7 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 
 ## 10. 통합 데이터셋 `ipo_dataset.csv` 열 사전
 
-`python -m ipo_ml.build_dataset`이 모형용 파일을 종목코드로 합친다(942행, 54열). 결측은 모두 빈칸이다.
+`python -m ipo_ml.build_dataset`이 모형용 파일을 종목코드로 합친다(942행, 56열). 결측은 모두 빈칸이다.
 
 | 구분 | 열 | 정의(절) | 결측 |
 |---|---|---|---|
@@ -329,9 +331,10 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 | 2단계 | `tradable_ratio` | 5.5 | 291 |
 | 2단계 | `high_price_demand` | 5.6 | 128 |
 | 2단계 | `vc_backed` | 4.5 | 0 |
+| 시장 | `kospi_return_12m`, `kosdaq_return_12m` | 4.10~4.11 | 0 |
 | 재무 | `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity` | 6절 | 28, 78, 52, 60, 50, 46, 47, 31 (`stale_financials` = 1인 25건 포함) |
 
-아직 들어가지 않은 변수: 업력(4.4), 지수 수익률(4.10~4.11), 시장 과열도(4.12). 모두 외부 자료(DART 기업개황, 지수 시계열, 2000년대 상장 목록)가 필요하다.
+아직 들어가지 않은 변수: 업력(4.4, DART 기업개황 설립일), 시장 과열도(4.12, 2000년대 상장 목록).
 
 ## 11. 한계와 알려진 문제
 

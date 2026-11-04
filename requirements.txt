@@ -1,3 +1,4 @@
-# ipo_ml and tests use only the standard library; these are for notebooks.
-pandas>=2.0
+# ipo_ml and tests use only the standard library; these are for notebooks and index download (market_index).
+pandas>=2.0,<3
+finance-datareader>=0.9
 ipykernel>=6.0
