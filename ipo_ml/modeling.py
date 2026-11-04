@@ -5,13 +5,13 @@
 과제(task)
   reg  회귀: first_day_return
   bin  분류: 손실(첫날 수익률 <= 0) = 1, 나머지 = 0
-  tri  분류: 0 = 0% 이하, 1 = 0% 초과~100% 이하, 2 = 100% 초과
+  tri  분류: 0 = 0% 이하, 1 = 0% 초과~50% 이하, 2 = 50% 초과
 변수 묶음(feature set): A(원논문 established 한국판 12), B(A + 한국 확장 9), C(B + 재무 9)
 
 평가 방식(scheme)
   time    시간 순서(기본): 예측 연도 t(2017~2025)마다 학습 = 2010~t-3년, 검증 = t-2~t-1년, 예측 = t년.
           하이퍼파라미터는 학습 구간으로 적합하고 검증 구간 성능으로 고른 뒤, 학습+검증 구간으로 다시 적합해 t년을 예측한다.
-  random  원논문 주요 표 방식(비교용): 3구간 클래스로 층화한 무작위 80/20 분할, 학습 80%에서 5겹 교차검증으로
+  random  원논문 주요 표 방식(비교용): 수익률 층(0% 이하 / 0~100% / 100% 초과, STRATA_BINS)으로 층화한 무작위 80/20 분할, 학습 80%에서 5겹 교차검증으로
           하이퍼파라미터 선택. 연도를 섞으므로 미래 IPO로 과거를 예측하는 정보 누수가 있다(한계로 명시).
 
 전처리(비트리 모형: OLS·로짓, Elastic Net, SVR·SVC, kNN): 학습 데이터에서만 기준을 정한다.
@@ -53,6 +53,10 @@ SEED = 42
 FIRST_YEAR = 2010
 TEST_YEARS = range(2017, 2026)
 VALIDATION_YEARS = 2
+# 3구간 분류의 중간 경계(50%). 100% 기준은 초기 학습기간에 100% 초과가 32건뿐이고 2023-06-26 전후로 의미가 달라 바꿨다
+TRI_CUTOFF = 0.5
+# 무작위 분할 층화 경계(첫 1차 실행과 같은 분할을 유지하려고 고정)
+STRATA_BINS = (0.0, 1.0)
 
 FEATURE_SETS: dict[str, list[str]] = {}
 FEATURE_SETS["A"] = [
@@ -84,8 +88,15 @@ def target(data: pd.DataFrame, task: str) -> pd.Series:
     if task == "bin":
         return (returns <= 0).astype(int)
     if task == "tri":
-        return pd.Series(np.select([returns <= 0, returns <= 1.0], [0, 1], default=2), index=data.index)
+        return pd.Series(np.select([returns <= 0, returns <= TRI_CUTOFF], [0, 1], default=2), index=data.index)
     raise ValueError(task)
+
+
+def strata(data: pd.DataFrame) -> pd.Series:
+    """무작위 분할의 층화 기준(과제와 무관하게 고정해 모든 과제가 같은 80/20 분할을 쓴다)."""
+    returns = data["first_day_return"]
+    low, high = STRATA_BINS
+    return pd.Series(np.select([returns <= low, returns <= high], [0, 1], default=2), index=data.index)
 
 
 class LinearPrep(BaseEstimator, TransformerMixin):
@@ -250,11 +261,19 @@ def tune_cv(name, estimator, space, train, y_train, task, n_iter) -> dict:
     return best_params
 
 
-def run(scheme: str, task: str, feature_set: str, n_iter: int = 20) -> pd.DataFrame:
+def run(scheme: str, task: str, feature_set: str, n_iter: int = 20, *, sample_filter=None,
+        features: list[str] | None = None, models: list[str] | None = None, tag: str = "",
+        output=None) -> pd.DataFrame:
+    """sample_filter: 데이터 -> bool Series(강건성 표본), features: 변수 목록 직접 지정, models: 일부 모형만,
+    tag: 산출물 이름 접미사, output: 산출 폴더(기본 data/processed/models)."""
     data = load_dataset()
-    columns = FEATURE_SETS[feature_set] + ["industry"]
+    if sample_filter is not None:
+        data = data[sample_filter(data)].reset_index(drop=True)
+    columns = (features or FEATURE_SETS[feature_set]) + ["industry"]
     y_all = target(data, task)
     specs = model_specs(task)
+    if models:
+        specs = {name: spec for name, spec in specs.items() if name in models}
     predictions, chosen = [], {}
 
     if scheme == "time":
@@ -262,10 +281,10 @@ def run(scheme: str, task: str, feature_set: str, n_iter: int = 20) -> pd.DataFr
         for year in TEST_YEARS:
             train_mask = data["year"].between(FIRST_YEAR, year - VALIDATION_YEARS - 1)
             valid_mask = data["year"].between(year - VALIDATION_YEARS, year - 1)
-            splits.append((str(year), train_mask, valid_mask, data["year"] == year))
+            if (data["year"] == year).any():  # 강건성 표본(예: 제도 변경 전)에서 예측 대상이 없는 연도는 건너뛴다
+                splits.append((str(year), train_mask, valid_mask, data["year"] == year))
     elif scheme == "random":
-        tri = target(data, "tri")
-        train_index, test_index = train_test_split(data.index, test_size=0.2, stratify=tri, random_state=SEED)
+        train_index, test_index = train_test_split(data.index, test_size=0.2, stratify=strata(data), random_state=SEED)
         splits = [("random", data.index.isin(train_index), None, data.index.isin(test_index))]
     else:
         raise ValueError(scheme)
@@ -286,7 +305,8 @@ def run(scheme: str, task: str, feature_set: str, n_iter: int = 20) -> pd.DataFr
             fitted[name] = _predict(pipeline, test, task)
             chosen[f"{label}:{name}"] = {key: (value.item() if hasattr(value, "item") else value)
                                         for key, value in params.items()}
-        fitted["ens"] = (fitted["rf"] + fitted["xgb"]) / 2
+        if "rf" in fitted and "xgb" in fitted:
+            fitted["ens"] = (fitted["rf"] + fitted["xgb"]) / 2
         for name, prediction in fitted.items():
             frame = pd.DataFrame({"window": label, "model": name, "stock_code": data.loc[test_mask, "stock_code"].to_numpy(),
                                   "year": data.loc[test_mask, "year"].to_numpy(), "y": y_test,
@@ -315,8 +335,9 @@ def run(scheme: str, task: str, feature_set: str, n_iter: int = 20) -> pd.DataFr
                 rows.append({"scheme": scheme, "task": task, "set": feature_set, "model": name, "window": str(year),
                              "n": len(part), **metrics(part["y"].to_numpy(), prediction, task)})
     result = pd.DataFrame(rows)
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    stem = OUTPUT / f"{scheme}_{task}_{feature_set}"
+    folder = output or OUTPUT
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = folder / f"{scheme}_{task}_{feature_set}{'_' + tag if tag else ''}"
     result.to_csv(f"{stem}_metrics.csv", index=False, encoding="utf-8-sig")
     predictions.to_csv(f"{stem}_predictions.csv", index=False, encoding="utf-8-sig")
     with open(f"{stem}_params.json", "w", encoding="utf-8") as file:

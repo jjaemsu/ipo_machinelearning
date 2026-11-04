@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from ipo_ml.modeling import FEATURE_SETS, LinearPrep, target
+from ipo_ml.modeling import FEATURE_SETS, LinearPrep, strata, target
 
 
 class LinearPrepTests(unittest.TestCase):
@@ -29,9 +29,11 @@ class LinearPrepTests(unittest.TestCase):
 
 class TargetTests(unittest.TestCase):
     def test_classes(self) -> None:
-        data = pd.DataFrame({"first_day_return": [-0.1, 0.0, 0.5, 1.0, 1.6]})
-        self.assertEqual(target(data, "bin").tolist(), [1, 1, 0, 0, 0])
-        self.assertEqual(target(data, "tri").tolist(), [0, 0, 1, 1, 2])
+        data = pd.DataFrame({"first_day_return": [-0.1, 0.0, 0.3, 0.5, 0.51, 1.6]})
+        self.assertEqual(target(data, "bin").tolist(), [1, 1, 0, 0, 0, 0])
+        self.assertEqual(target(data, "tri").tolist(), [0, 0, 1, 1, 2, 2])
+        # 무작위 분할 층화는 과제와 무관하게 0% / 100% 경계로 고정
+        self.assertEqual(strata(data).tolist(), [0, 0, 1, 1, 1, 2])
 
     def test_feature_sets(self) -> None:
         self.assertEqual((len(FEATURE_SETS["A"]), len(FEATURE_SETS["B"]), len(FEATURE_SETS["C"])), (12, 21, 30))
