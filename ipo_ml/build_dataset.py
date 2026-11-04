@@ -1,7 +1,8 @@
 """모형용 파일을 종목코드로 합쳐 IPO당 1행 데이터셋을 만든다. 열 정의는 docs/methodology.md 10절.
 
 실행: python -m ipo_ml.build_dataset  (basic_features 이후)
-입력: data/interim/ipo_sample.csv, price_band.csv, lockup.csv, ipo_basic_features.csv, ipo_financial_features.csv
+입력: data/interim/ipo_sample.csv, price_band.csv, lockup.csv, ipo_basic_features.csv, ipo_financial_features.csv,
+      subscription.csv, tradable.csv, price_demand.csv, vc.csv
 산출물: data/interim/ipo_dataset.csv
 """
 
@@ -30,6 +31,10 @@ SOURCES: list[tuple[str, list[str]]] = [
         "roa_volatility", "oi_volatility", "volatility_years",
     ]),
     ("lockup.csv", ["lockup_disclosed", "lockup_ratio", "lockup_3m_plus_ratio"]),
+    ("subscription.csv", ["institution_allocation", "retail_subscription_ratio"]),
+    ("tradable.csv", ["tradable_ratio"]),
+    ("price_demand.csv", ["high_price_demand"]),
+    ("vc.csv", ["vc_backed"]),
     ("ipo_financial_features.csv", [
         "fin_basis", "fy_year", "fy_combined", "bs_age_months", "stale_financials", "unit_inferred", "year_inferred",
         "log_bs_total_assets", "revenue_growth", "roa", "operating_margin", "debt_to_equity", "current_ratio",
@@ -90,6 +95,7 @@ def build() -> list[dict[str, object]]:
         row["kosdaq"] = int(row["market"] == "KOSDAQ")
         row["log_offer_amount"] = _log(str(float(row["offer_amount_thousand_won"]) * 1000))
         row["log_demand_ratio"] = _log1p(str(row["demand_total_ratio"]))
+        row["log_retail_subscription_ratio"] = _log1p(str(row["retail_subscription_ratio"]))
         rows.append(row)
     return rows
 
