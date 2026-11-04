@@ -1,0 +1,345 @@
+"""IPO 첫날 수익률 예측 모형을 학습·평가한다(방법론은 docs/methodology.md 14절).
+
+이 모듈은 pandas·numpy·scikit-learn·xgboost가 필요하다(수집 모듈과 달리 표준 라이브러리만으로 만들지 않는다).
+
+과제(task)
+  reg  회귀: first_day_return
+  bin  분류: 손실(첫날 수익률 <= 0) = 1, 나머지 = 0
+  tri  분류: 0 = 0% 이하, 1 = 0% 초과~100% 이하, 2 = 100% 초과
+변수 묶음(feature set): A(원논문 established 한국판 12), B(A + 한국 확장 9), C(B + 재무 9)
+
+평가 방식(scheme)
+  time    시간 순서(기본): 예측 연도 t(2017~2025)마다 학습 = 2010~t-3년, 검증 = t-2~t-1년, 예측 = t년.
+          하이퍼파라미터는 학습 구간으로 적합하고 검증 구간 성능으로 고른 뒤, 학습+검증 구간으로 다시 적합해 t년을 예측한다.
+  random  원논문 주요 표 방식(비교용): 3구간 클래스로 층화한 무작위 80/20 분할, 학습 80%에서 5겹 교차검증으로
+          하이퍼파라미터 선택. 연도를 섞으므로 미래 IPO로 과거를 예측하는 정보 누수가 있다(한계로 명시).
+
+전처리(비트리 모형: OLS·로짓, Elastic Net, SVR·SVC, kNN): 학습 데이터에서만 기준을 정한다.
+  결측 = 같은 KIND 업종(학습 데이터 5건 이상) 중앙값, 없으면 전체 중앙값 -> 1/99% 윈저라이즈 -> 표준화.
+트리 모형(랜덤포레스트, XGBoost)은 결측·원값을 그대로 쓴다. 앙상블 = 랜덤포레스트와 XGBoost 예측(확률)의 평균.
+
+실행: python -m ipo_ml.modeling [scheme] [task] [set] [n_iter]   예) python -m ipo_ml.modeling time reg A 20
+      인자를 생략하면 두 방식 x 세 과제 x 세 묶음을 모두 돌린다.
+산출물: data/processed/models/{scheme}_{task}_{set}_metrics.csv, _predictions.csv, _params.json
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+import warnings
+
+import numpy as np
+import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin, clone
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.linear_model import ElasticNet, LinearRegression, LogisticRegression
+from sklearn.metrics import (
+    accuracy_score, balanced_accuracy_score, f1_score, log_loss, mean_absolute_error, mean_squared_error, r2_score, roc_auc_score,
+)
+from sklearn.model_selection import KFold, ParameterSampler, StratifiedKFold, train_test_split
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+from sklearn.pipeline import Pipeline
+from sklearn.svm import SVC, SVR
+from xgboost import XGBClassifier, XGBRegressor
+
+from ipo_ml.cache import PROJECT_ROOT
+
+
+DATASET = PROJECT_ROOT / "data/interim/ipo_dataset.csv"
+OUTPUT = PROJECT_ROOT / "data/processed/models"
+SEED = 42
+FIRST_YEAR = 2010
+TEST_YEARS = range(2017, 2026)
+VALIDATION_YEARS = 2
+
+FEATURE_SETS: dict[str, list[str]] = {}
+FEATURE_SETS["A"] = [
+    "price_revision", "free_float", "lockup_ratio", "firm_age", "vc_backed", "high_tech",
+    "roa_volatility", "oi_volatility", "waiting_days", "kospi_return_12m", "kosdaq_return_12m", "market_heat",
+]
+FEATURE_SETS["B"] = FEATURE_SETS["A"] + [
+    "log_demand_ratio", "log_retail_subscription_ratio", "institution_allocation", "high_price_demand",
+    "tradable_ratio", "ipo_mkt_90d", "log_offer_amount", "kosdaq", "post_2023_price_limit",
+]
+FEATURE_SETS["C"] = FEATURE_SETS["B"] + [
+    "log_bs_total_assets", "revenue_growth", "roa", "operating_margin", "debt_to_equity", "current_ratio",
+    "loss_firm", "negative_equity", "financial",
+]
+TREE_MODELS = {"rf", "xgb"}
+
+
+def load_dataset() -> pd.DataFrame:
+    data = pd.read_csv(DATASET, dtype={"stock_code": str})
+    data["year"] = data["listing_date"].str[:4].astype(int)
+    data["industry"] = data["industry"].fillna("미상")
+    return data
+
+
+def target(data: pd.DataFrame, task: str) -> pd.Series:
+    returns = data["first_day_return"]
+    if task == "reg":
+        return returns
+    if task == "bin":
+        return (returns <= 0).astype(int)
+    if task == "tri":
+        return pd.Series(np.select([returns <= 0, returns <= 1.0], [0, 1], default=2), index=data.index)
+    raise ValueError(task)
+
+
+class LinearPrep(BaseEstimator, TransformerMixin):
+    """비트리 모형용 전처리. 입력은 설명변수 + 'industry' 열. 기준은 fit 데이터(학습 데이터)에서만 정한다."""
+
+    def __init__(self, min_industry: int = 5, lower: float = 0.01, upper: float = 0.99):
+        self.min_industry = min_industry
+        self.lower = lower
+        self.upper = upper
+
+    def fit(self, frame: pd.DataFrame, y=None):
+        features = frame.drop(columns="industry")
+        self.columns_ = list(features.columns)
+        self.overall_ = features.median()
+        counts = frame["industry"].value_counts()
+        groups = counts[counts >= self.min_industry].index
+        self.industry_ = features[frame["industry"].isin(groups)].groupby(frame["industry"]).median()
+        filled = self._fill(frame)
+        self.low_ = filled.quantile(self.lower)
+        self.high_ = filled.quantile(self.upper)
+        clipped = filled.clip(self.low_, self.high_, axis=1)
+        self.mean_ = clipped.mean()
+        self.std_ = clipped.std(ddof=0).replace(0, 1.0)
+        return self
+
+    def _fill(self, frame: pd.DataFrame) -> pd.DataFrame:
+        features = frame[self.columns_].copy()
+        industry_values = self.industry_.reindex(frame["industry"]).set_axis(frame.index)
+        features = features.fillna(industry_values)
+        return features.fillna(self.overall_).fillna(0.0)
+
+    def transform(self, frame: pd.DataFrame) -> np.ndarray:
+        clipped = self._fill(frame).clip(self.low_, self.high_, axis=1)
+        return ((clipped - self.mean_) / self.std_).to_numpy(dtype=float)
+
+
+class DropIndustry(BaseEstimator, TransformerMixin):
+    """트리 모형용: industry 열만 빼고 원값(결측 포함) 그대로."""
+
+    def fit(self, frame: pd.DataFrame, y=None):
+        return self
+
+    def transform(self, frame: pd.DataFrame) -> np.ndarray:
+        return frame.drop(columns="industry").to_numpy(dtype=float)
+
+
+def _logspace(low: float, high: float, n: int = 12) -> list[float]:
+    return list(np.logspace(low, high, n))
+
+
+def model_specs(task: str) -> dict[str, tuple[object, dict[str, list]]]:
+    """모형 이름 -> (추정기, 무작위 탐색 공간). 앙상블은 rf·xgb 결과로 따로 만든다."""
+    xgb_space = {
+        "n_estimators": [100, 200, 300, 500], "max_depth": [2, 3, 4, 5, 6],
+        "learning_rate": [0.01, 0.03, 0.05, 0.1], "subsample": [0.6, 0.8, 1.0],
+        "colsample_bytree": [0.5, 0.7, 1.0], "min_child_weight": [1, 3, 5, 10], "reg_lambda": [0.1, 1.0, 10.0],
+    }
+    rf_space = {
+        "n_estimators": [300, 500], "max_depth": [None, 3, 5, 8, 12], "min_samples_leaf": [1, 3, 5, 10],
+        "max_features": ["sqrt", 0.3, 0.5, 1.0],
+    }
+    knn_space = {"n_neighbors": [5, 10, 15, 20, 30, 50], "weights": ["uniform", "distance"]}
+    if task == "reg":
+        return {
+            "ols": (LinearRegression(), {}),
+            "enet": (ElasticNet(max_iter=20000, random_state=SEED),
+                     {"alpha": _logspace(-4, 1), "l1_ratio": [0.1, 0.3, 0.5, 0.7, 0.9, 1.0]}),
+            "rf": (RandomForestRegressor(random_state=SEED, n_jobs=-1), rf_space),
+            "xgb": (XGBRegressor(random_state=SEED, n_jobs=8, tree_method="hist"), xgb_space),
+            "svr": (SVR(), {"C": _logspace(-2, 2), "gamma": ["scale", *_logspace(-3, 0, 6)],
+                            "epsilon": [0.01, 0.05, 0.1, 0.2]}),
+            "knn": (KNeighborsRegressor(), knn_space),
+        }
+    logit_base = {"max_iter": 5000}
+    return {
+        "logit": (LogisticRegression(C=1e6, **logit_base), {}),
+        "enet": (LogisticRegression(solver="saga", l1_ratio=0.5, **logit_base, random_state=SEED),
+                 {"C": _logspace(-3, 2), "l1_ratio": [0.1, 0.3, 0.5, 0.7, 0.9, 1.0]}),
+        "rf": (RandomForestClassifier(random_state=SEED, n_jobs=-1, class_weight="balanced"), rf_space),
+        "xgb": (XGBClassifier(random_state=SEED, n_jobs=8, tree_method="hist"), xgb_space),
+        "svr": (SVC(probability=True, class_weight="balanced", random_state=SEED),
+                {"C": _logspace(-2, 2), "gamma": ["scale", *_logspace(-3, 0, 6)]}),
+        "knn": (KNeighborsClassifier(), knn_space),
+    }
+
+
+def make_pipeline(name: str, estimator) -> Pipeline:
+    prep = DropIndustry() if name in TREE_MODELS else LinearPrep()
+    return Pipeline([("prep", prep), ("model", clone(estimator))])
+
+
+def _predict(pipeline: Pipeline, frame: pd.DataFrame, task: str) -> np.ndarray:
+    if task == "reg":
+        return pipeline.predict(frame)
+    return pipeline.predict_proba(frame)
+
+
+def score(y: np.ndarray, prediction: np.ndarray, task: str) -> float:
+    """하이퍼파라미터 선택 기준(클수록 좋음): 회귀 -MSE, 손실 분류 AUC, 3구간 -로그손실."""
+    if task == "reg":
+        return -mean_squared_error(y, prediction)
+    if task == "bin":
+        return roc_auc_score(y, prediction[:, 1]) if len(set(y)) > 1 else np.nan
+    return -log_loss(y, prediction, labels=[0, 1, 2])
+
+
+def metrics(y: np.ndarray, prediction: np.ndarray, task: str, train_mean: float | None = None) -> dict[str, float]:
+    if task == "reg":
+        result = {
+            "r2": r2_score(y, prediction),
+            "rmse": float(np.sqrt(mean_squared_error(y, prediction))),
+            "mae": mean_absolute_error(y, prediction),
+        }
+        if train_mean is not None:  # 학습 평균을 예측값으로 쓰는 기준 대비 R2(Campbell and Thompson 2008)
+            result["r2_vs_train_mean"] = 1 - np.sum((y - prediction) ** 2) / np.sum((y - train_mean) ** 2)
+        return result
+    labels = prediction.argmax(axis=1)
+    if task == "bin":
+        return {"auc": roc_auc_score(y, prediction[:, 1]) if len(set(y)) > 1 else np.nan,
+                "accuracy": accuracy_score(y, labels), "balanced_accuracy": balanced_accuracy_score(y, labels),
+                "f1_loss": f1_score(y, labels, zero_division=0)}
+    return {"accuracy": accuracy_score(y, labels), "balanced_accuracy": balanced_accuracy_score(y, labels), "macro_f1": f1_score(y, labels, average="macro", zero_division=0),
+            "log_loss": log_loss(y, prediction, labels=[0, 1, 2])}
+
+
+def _candidates(space: dict[str, list], n_iter: int) -> list[dict]:
+    if not space:
+        return [{}]
+    size = int(np.prod([len(values) for values in space.values()]))
+    return list(ParameterSampler(space, n_iter=min(n_iter, size), random_state=SEED))
+
+
+def _with_params(name: str, estimator, params: dict) -> Pipeline:
+    pipeline = make_pipeline(name, estimator)
+    pipeline.set_params(**{f"model__{key}": value for key, value in params.items()})
+    return pipeline
+
+
+def tune_holdout(name, estimator, space, train, y_train, valid, y_valid, task, n_iter) -> dict:
+    best, best_params = -np.inf, {}
+    for params in _candidates(space, n_iter):
+        pipeline = _with_params(name, estimator, params).fit(train, y_train)
+        value = score(y_valid, _predict(pipeline, valid, task), task)
+        if np.isfinite(value) and value > best:
+            best, best_params = value, params
+    return best_params
+
+
+def tune_cv(name, estimator, space, train, y_train, task, n_iter) -> dict:
+    folds = (KFold(5, shuffle=True, random_state=SEED) if task == "reg"
+             else StratifiedKFold(5, shuffle=True, random_state=SEED))
+    best, best_params = -np.inf, {}
+    for params in _candidates(space, n_iter):
+        values = []
+        for fit_index, valid_index in folds.split(train, y_train):
+            pipeline = _with_params(name, estimator, params).fit(train.iloc[fit_index], y_train.iloc[fit_index])
+            values.append(score(y_train.iloc[valid_index].to_numpy(),
+                                _predict(pipeline, train.iloc[valid_index], task), task))
+        value = float(np.nanmean(values))
+        if value > best:
+            best, best_params = value, params
+    return best_params
+
+
+def run(scheme: str, task: str, feature_set: str, n_iter: int = 20) -> pd.DataFrame:
+    data = load_dataset()
+    columns = FEATURE_SETS[feature_set] + ["industry"]
+    y_all = target(data, task)
+    specs = model_specs(task)
+    predictions, chosen = [], {}
+
+    if scheme == "time":
+        splits = []
+        for year in TEST_YEARS:
+            train_mask = data["year"].between(FIRST_YEAR, year - VALIDATION_YEARS - 1)
+            valid_mask = data["year"].between(year - VALIDATION_YEARS, year - 1)
+            splits.append((str(year), train_mask, valid_mask, data["year"] == year))
+    elif scheme == "random":
+        tri = target(data, "tri")
+        train_index, test_index = train_test_split(data.index, test_size=0.2, stratify=tri, random_state=SEED)
+        splits = [("random", data.index.isin(train_index), None, data.index.isin(test_index))]
+    else:
+        raise ValueError(scheme)
+
+    for label, train_mask, valid_mask, test_mask in splits:
+        test = data.loc[test_mask, columns]
+        y_test = y_all[test_mask].to_numpy()
+        fitted = {}
+        for name, (estimator, space) in specs.items():
+            if scheme == "time":
+                params = tune_holdout(name, estimator, space, data.loc[train_mask, columns], y_all[train_mask],
+                                      data.loc[valid_mask, columns], y_all[valid_mask].to_numpy(), task, n_iter)
+                final_mask = train_mask | valid_mask
+            else:
+                params = tune_cv(name, estimator, space, data.loc[train_mask, columns], y_all[train_mask], task, n_iter)
+                final_mask = train_mask
+            pipeline = _with_params(name, estimator, params).fit(data.loc[final_mask, columns], y_all[final_mask])
+            fitted[name] = _predict(pipeline, test, task)
+            chosen[f"{label}:{name}"] = {key: (value.item() if hasattr(value, "item") else value)
+                                        for key, value in params.items()}
+        fitted["ens"] = (fitted["rf"] + fitted["xgb"]) / 2
+        for name, prediction in fitted.items():
+            frame = pd.DataFrame({"window": label, "model": name, "stock_code": data.loc[test_mask, "stock_code"].to_numpy(),
+                                  "year": data.loc[test_mask, "year"].to_numpy(), "y": y_test,
+                                  "train_mean": float(y_all[final_mask].mean()) if task == "reg" else np.nan})
+            if task == "reg":
+                frame["prediction"] = prediction
+            else:
+                for k in range(prediction.shape[1]):
+                    frame[f"p{k}"] = prediction[:, k]
+            predictions.append(frame)
+
+    predictions = pd.concat(predictions, ignore_index=True)
+    rows = []
+    for name, group in predictions.groupby("model", sort=False):
+        prediction = group["prediction"].to_numpy() if task == "reg" else group.filter(like="p").to_numpy()
+        pooled = metrics(group["y"].to_numpy(), prediction, task,
+                         train_mean=None if task != "reg" else None)
+        if task == "reg":  # 기간별 학습 평균 기준 R2는 행마다 학습 평균이 다르므로 직접 계산
+            pooled["r2_vs_train_mean"] = 1 - np.sum((group["y"] - group["prediction"]) ** 2) / np.sum(
+                (group["y"] - group["train_mean"]) ** 2)
+        rows.append({"scheme": scheme, "task": task, "set": feature_set, "model": name, "window": "pooled",
+                     "n": len(group), **pooled})
+        if scheme == "time":
+            for year, part in group.groupby("year"):
+                prediction = part["prediction"].to_numpy() if task == "reg" else part.filter(like="p").to_numpy()
+                rows.append({"scheme": scheme, "task": task, "set": feature_set, "model": name, "window": str(year),
+                             "n": len(part), **metrics(part["y"].to_numpy(), prediction, task)})
+    result = pd.DataFrame(rows)
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    stem = OUTPUT / f"{scheme}_{task}_{feature_set}"
+    result.to_csv(f"{stem}_metrics.csv", index=False, encoding="utf-8-sig")
+    predictions.to_csv(f"{stem}_predictions.csv", index=False, encoding="utf-8-sig")
+    with open(f"{stem}_params.json", "w", encoding="utf-8") as file:
+        json.dump(chosen, file, ensure_ascii=False, indent=1, default=str)
+    return result
+
+
+def main(argv: list[str]) -> None:
+    warnings.filterwarnings("ignore")
+    schemes, tasks, sets = ["time", "random"], ["reg", "bin", "tri"], ["A", "B", "C"]
+    n_iter = 20
+    if argv:
+        schemes, tasks, sets = [argv[0]], [argv[1]], [argv[2]]
+        n_iter = int(argv[3]) if len(argv) > 3 else n_iter
+    for scheme in schemes:
+        for task in tasks:
+            for feature_set in sets:
+                started = time.time()
+                result = run(scheme, task, feature_set, n_iter)
+                pooled = result[result["window"] == "pooled"].drop(columns=["scheme", "task", "set", "window"])
+                print(f"== {scheme} {task} {feature_set} ({time.time() - started:.0f}초)", flush=True)
+                print(pooled.round(4).to_string(index=False), flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
