@@ -465,3 +465,26 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 - 부채비율·매출 성장률·유동비율·영업이익률을 원값으로 다시 계산해 일치하는지, 데이터셋 값이 재무 파일 값과 같은지(ROA는 같은 연도 말 자산이 재무 변수 파일에 없어 8.1절 부호 검사로 대신).
 - 최신 재무상태표 기준월 1일부터 상장일까지 최소 65일, 중앙값 153일.
 재무 변수는 모두 상장 전 공시된 투자설명서 요약재무에서만 오므로 상장 후 정보가 섞이지 않는다.
+
+## 13. 변수별 자료 출처
+
+| 변수(열) | 출처 사이트 | 문서·화면 | 원문 위치·항목 | 수집 방법 |
+|---|---|---|---|---|
+| 첫날 수익률 `first_day_return`, 가격제한 더미 | KIND (kind.krx.co.kr) | 공모가 대비 주가정보 | 공모가, 수정공모가, 상장일 종가·등락률 | 웹 조회(POST) |
+| 상장일, 시장, 업종, 공모가, 공모금액, 상장주식수 → `free_float`, `log_offer_amount`, `kosdaq`, `high_tech` | KIND | 신규상장기업현황 | 상장일, 시장구분, 업종, 공모가, 공모금액, 최초상장주식수 | 웹 조회(POST) |
+| `price_revision`, `band_position` | OpenDART (opendart.fss.or.kr) | 정정 전 원본 증권신고서(지분증권) | 공모개요·모집 또는 매출에 관한 일반사항의 희망공모가액 | 공시검색 API(list.json) + 원문 API(document.xml) |
+| `waiting_days` | OpenDART | 공시 목록 | 원본 증권신고서 접수일(접수번호) | list.json |
+| `log_demand_ratio` | OpenDART | 최종 투자설명서 | 모집 또는 매출에 관한 일반사항 → 공모가격 결정방법 → 수요예측 참여내역 | document.xml |
+| `lockup_ratio` | OpenDART | 최종 투자설명서 | 수요예측 결과 → 의무보유확약 신청내역(확약기간별 수요예측 참여내역) | document.xml |
+| `high_price_demand` | OpenDART | 최종 투자설명서 | 수요예측 결과 → 수요예측 신청가격 분포 | document.xml |
+| `tradable_ratio` | OpenDART | 최종 투자설명서 | 투자위험요소 → 상장 후 유통가능물량 문장·표 | document.xml |
+| `vc_backed` | OpenDART | 최종 투자설명서 | 주주·보호예수(유통제한) 현황 표, 본문의 벤처금융 보유 주식 | document.xml |
+| `institution_allocation`, `log_retail_subscription_ratio` | OpenDART | 증권발행실적보고서(합산형 양식은 최종 투자설명서 배정 표 함께 사용) | 청약 및 배정현황 / 일반공모주식 배정내역 | document.xml |
+| 재무 변수(`log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity`), `roa_volatility`, `oi_volatility` | OpenDART | 최종 투자설명서 | 발행인에 관한 사항 → 재무에 관한 사항 → 요약재무정보 | document.xml |
+| `firm_age` | OpenDART | 기업개황 | 설립일(est_dt) | 기업개황 API(company.json) |
+| `kospi_return_12m`, `kosdaq_return_12m` | 한국거래소 지수(FinanceDataReader 경유) | KOSPI(KS11)·KOSDAQ(KQ11) 일별 종가 | 종가 | FinanceDataReader 라이브러리(yfinance ^KS11·^KQ11와 대조) |
+| `market_heat`, `ipo_mkt_90d` | KIND | 신규상장기업현황(1999~2025), 공모가 대비 주가정보(2009-10~) | 상장일, 첫날 수익률 | 웹 조회(POST) |
+| 교차 확인(변수 아님) | 38커뮤니케이션 (www.38.co.kr) | 공모주 청약 종목 상세 | 청약경쟁률, 의무보유확약, 희망공모가 | 저장 샘플 대조 |
+
+- '최종 투자설명서'는 상장일 이전에 접수된 마지막 `[기재정정]투자설명서`이고, 원문을 받을 수 없으면 직전 투자설명서다.
+- 수집 기간: KIND·OpenDART 2010-01-01~2025-12-31 상장(시장 과열도 이력은 1999년부터), 지수 2008-12~2025-12.
