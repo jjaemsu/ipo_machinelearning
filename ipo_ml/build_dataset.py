@@ -55,6 +55,18 @@ STALE_FINANCIAL_COLUMNS = [
 ]
 
 
+# 한국표준산업분류 대분류 K 금융 및 보험업(64~66)에 해당하는 KIND 업종명. 재무제표 구조가 달라 금융업 더미로 구분한다
+# (상품 중개업은 도매업 46, 회사 본부 및 경영 컨설팅 서비스업은 71이라 해당하지 않는다)
+FINANCIAL_INDUSTRIES = {
+    "은행 및 저축기관",  # 641
+    "신탁업 및 집합투자업",  # 642
+    "기타 금융업",  # 649
+    "보험업",  # 651
+    "금융 지원 서비스업",  # 661
+    "보험 및 연금관련 서비스업",  # 662
+}
+
+
 def _read(name: str) -> dict[str, dict[str, str]]:
     with (INTERIM / name).open(encoding="utf-8-sig") as file:
         rows = list(csv.DictReader(file))
@@ -97,6 +109,7 @@ def build() -> list[dict[str, object]]:
             row.update(dict.fromkeys(STALE_FINANCIAL_COLUMNS, ""))
         # 파생 열(docs/methodology.md 5.3, 5.8)
         row["kosdaq"] = int(row["market"] == "KOSDAQ")
+        row["financial"] = int(str(row["industry"]).strip() in FINANCIAL_INDUSTRIES)
         row["log_offer_amount"] = _log(str(float(row["offer_amount_thousand_won"]) * 1000))
         row["log_demand_ratio"] = _log1p(str(row["demand_total_ratio"]))
         row["log_retail_subscription_ratio"] = _log1p(str(row["retail_subscription_ratio"]))

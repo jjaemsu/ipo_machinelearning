@@ -307,7 +307,7 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 
 ## 10. 통합 데이터셋 `ipo_dataset.csv` 열 사전
 
-`python -m ipo_ml.build_dataset`이 모형용 파일을 종목코드로 합친다(942행, 59열). 결측은 모두 빈칸이다.
+`python -m ipo_ml.build_dataset`이 모형용 파일을 종목코드로 합친다(942행, 60열). 결측은 모두 빈칸이다.
 
 | 구분 | 열 | 정의(절) | 결측 |
 |---|---|---|---|
@@ -339,6 +339,7 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 | 시장 | `kospi_return_12m`, `kosdaq_return_12m` | 4.10~4.11 | 0 |
 | 시장 | `market_heat`, `ipo_count_90d` | 4.12 | 0 |
 | 기업 | `firm_age` | 4.4 | 0 |
+| 기업 | `financial` | 12.7 | 0 |
 | 재무 | `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity` | 6절 | 28, 78, 52, 60, 50, 46, 47, 31 (`stale_financials` = 1인 25건 포함) |
 
 원논문 established 변수 중 쓰기로 한 12개(7절에서 뺀 4개 제외)와 한국 확장 변수가 모두 들어갔다.
@@ -396,7 +397,7 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 |---|---|---|
 | A. 원논문 established 복제(한국판) | `price_revision`, `free_float`, `lockup_ratio`, `firm_age`, `vc_backed`, `high_tech`, `roa_volatility`, `oi_volatility`, `waiting_days`, `kospi_return_12m`, `kosdaq_return_12m`, `market_heat` | 12 |
 | B. A + 한국 확장 | `log_demand_ratio`, `log_retail_subscription_ratio`, `institution_allocation`, `high_price_demand`, `tradable_ratio`, `ipo_mkt_90d`, `log_offer_amount`, `kosdaq`, `post_2023_price_limit` | +9 |
-| C. B + 재무(원논문 accounting 변수의 한국판) | `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity` | +8 |
+| C. B + 재무(원논문 accounting 변수의 한국판) | `log_bs_total_assets`, `revenue_growth`, `roa`, `operating_margin`, `debt_to_equity`, `current_ratio`, `loss_firm`, `negative_equity`, `financial` | +9 |
 
 - 설명변수로 쓰지 않는 열: 식별 정보(`stock_code`, `name`, `listing_date`, `industry`, `underwriter`, `market`), 원값·중간값(`offer_price`, `offer_amount_thousand_won`, `listed_shares`, `demand_total_*`, `band_low`, `band_high`, `retail_subscription_ratio`(log 사용), `ipo_count_90d`, `lockup_3m_plus_ratio`, `volatility_years`), 검증 표시(`lockup_disclosed`, `band_revised`, `fin_basis`, `fy_year`, `fy_combined`, `bs_age_months`, `stale_financials`, `unit_inferred`, `year_inferred`).
 - **Institutional Holdings의 한국판은 확약률(`lockup_ratio`)로 한다.** 2014년 이전 등 확약 표가 없는 종목은 결측으로 둔다(공시 더미는 쓰지 않음, 연구자 결정). 원논문 정의(상장 후 첫 분기 말 13F 기관 보유 / 공모주식수)는 상장 후 정보라 원논문이 표방한 사전 정보 예측과 맞지 않는다(look-ahead). 확약률은 '기관이 상장 후에도 보유하는가'라는 같은 개념을 상장 전에 공시되는 값으로 잰다. 분모(신청수량)와 기간(15일~6개월 약속)은 다르다. 기관 배정 비율(`institution_allocation`)은 제도상 60~80%로 거의 고정되어 모형 B의 확장 변수로 둔다.
@@ -488,3 +489,10 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 
 - '최종 투자설명서'는 상장일 이전에 접수된 마지막 `[기재정정]투자설명서`이고, 원문을 받을 수 없으면 직전 투자설명서다.
 - 수집 기간: KIND·OpenDART 2010-01-01~2025-12-31 상장(시장 과열도 이력은 1999년부터), 지수 2008-12~2025-12.
+
+## 12.7 금융업 더미 (`financial`)
+
+- 정의: KIND 업종이 한국표준산업분류 대분류 K 금융 및 보험업(64~66)이면 1. 해당 업종명: 은행 및 저축기관, 신탁업 및 집합투자업, 기타 금융업, 보험업, 금융 지원 서비스업, 보험 및 연금관련 서비스업. 상품 중개업(46, 케이옥션)·회사 본부 및 경영 컨설팅(71, 지주회사)은 0.
+- 이유: 금융사는 재무제표 구조가 달라 같은 이름의 재무 비율이 다른 의미를 갖는다. 금융업 중앙값은 영업이익률 약 42%(일반 기업 10%, VC 운용사는 영업수익이 보수·투자수익이라 높음), 보험·증권사는 부채비율이 극단적(코리아에셋투자증권 36배, 미래에셋생명 14배), 7건은 유동·비유동 구분이 없어 유동비율 결측.
+- 처리: 표본에 남기고 모형 C에 더미로 넣는다. 강건성 분석에서 금융업 20건을 뺀 922건으로 다시 추정한다(연구자 결정).
+- 대상(20건): 미래에셋생명, 아이엔지생명, 서울보증보험(보험업), 에이플러스에셋(보험 및 연금관련 서비스업), 카카오뱅크(은행 및 저축기관), 카카오페이(금융 지원 서비스업), 티에스인베스트먼트, DSC인베스트먼트, 린드먼아시아(신탁업 및 집합투자업), SV인베스트먼트, 나우아이비캐피탈, 아주IB투자, 미래에셋벤처투자, 컴퍼니케이, 코리아에셋투자증권, 케이티비네트워크, 스톤브릿지벤처스, LB인베스트먼트, 캡스톤파트너스, HB인베스트먼트(기타 금융업).
