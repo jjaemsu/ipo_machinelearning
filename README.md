@@ -50,6 +50,8 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 - `ipo_ml/basic_features.py`: 수집 자료로 바로 계산하는 변수(공모주식 비율, 상장까지 기간, 밴드 내 위치, 직전 90일 IPO 평균 수익률, 기술업종 더미, ROA·영업이익 변동성)를 만든다(`ipo_basic_features.csv`). 실행: `python -m ipo_ml.basic_features`
 - `ipo_ml/subscription.py`·`tradable.py`·`price_demand.py`·`vc.py`: 실적보고서·투자설명서에서 일반청약 경쟁률·기관 배정 비율, 상장일 유통가능 물량 비율, 밴드 상단 이상 신청 비율, VC 더미를 만든다(`docs/methodology.md` 4.3·4.5·5.4~5.6절).
 - `ipo_ml/market_index.py`: FinanceDataReader로 KOSPI·KOSDAQ 지수를 받아 저장하고 상장 전 12개월 수익률을 만든다(`market_returns.csv`).
+- `ipo_ml/ipo_history.py`: 1999~2025년 신규상장 이력(`ipo_history.csv`)과 시장 과열도(`market_heat.csv`)를 만든다.
+- `ipo_ml/firm_age.py`: DART 기업개황 설립일로 업력을 만든다(`firm_age.csv`).
 - `ipo_ml/build_dataset.py`: 모형용 파일을 종목코드로 합쳐 IPO당 1행 `ipo_dataset.csv`를 만든다(열 정의는 `docs/methodology.md` 10절). 실행: `python -m ipo_ml.build_dataset`
 - `ipo_ml/lockup.py`: 최종 투자설명서의 의무보유 확약 신청내역에서 확약률(신청 기준)을 만들고 원문 비율과 대조한다(`lockup.csv`). 실행: `python -m ipo_ml.lockup`
 - `notebooks/01_validate_ipo_master.ipynb`: KIND 조회를 공통 캐시 클라이언트로 연결
@@ -79,7 +81,7 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs` → `financials` → `price_band` → `lockup` → `basic_features` → `subscription` → `tradable` → `price_demand` → `vc` → `market_index` → `build_dataset`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 942건이다. 변수 계산식·출처·시점 규칙·원논문과의 차이는 [docs/methodology.md](docs/methodology.md)에 정리한다(논문 방법론 작성용). 아직 나머지 설명변수 구성과 모델 학습은 하지 않았다.
+수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs` → `financials` → `price_band` → `lockup` → `ipo_history` → `basic_features` → `subscription` → `tradable` → `price_demand` → `vc` → `market_index` → `firm_age` → `build_dataset`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 942건이다. 변수 계산식·출처·시점 규칙·원논문과의 차이는 [docs/methodology.md](docs/methodology.md)에 정리한다(논문 방법론 작성용). 아직 나머지 설명변수 구성과 모델 학습은 하지 않았다.
 
 재무 변수 선택 규칙(`ipo_ml/financials.py`, 모든 값은 상장 전 마지막 투자설명서 요약재무에서 온다):
 - 기준: 연간 손익이 있는 기준 중 최신 재무상태표 시점이 더 최근인 연결/별도를 쓴다(같으면 손익 연도가 최근인 기준, 그것도 같으면 연결). 한 IPO 안에서는 한 기준만 쓴다(`fin_basis`).

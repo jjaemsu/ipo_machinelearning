@@ -10,8 +10,8 @@
   oi_volatility        연간 영업이익 / 같은 연도 말 자산총계의 표본표준편차(현금흐름 변동성 대체)
   volatility_years     변동성 계산에 쓴 연도 수(2 미만이면 변동성 결측)
 
-실행: python -m ipo_ml.basic_features  (financials, price_band 이후)
-입력: data/interim/ipo_universe.csv, first_day_returns.csv, ipo_sample.csv, price_band.csv,
+실행: python -m ipo_ml.basic_features  (financials, price_band, ipo_history 이후)
+입력: data/interim/ipo_history.csv, ipo_sample.csv, price_band.csv,
       financials_standardized.csv, ipo_financial_features.csv
 산출물: data/interim/ipo_basic_features.csv
 """
@@ -28,8 +28,8 @@ from ipo_ml.cache import PROJECT_ROOT
 
 
 INTERIM = PROJECT_ROOT / "data/interim"
-# 자료 시작일. 직전 90일 창이 이보다 앞으로 나가면 창이 불완전하므로 ipo_mkt_90d는 결측이다
-DATA_START = date(2010, 1, 1)
+# 첫날 수익률 이력 시작일(ipo_history). 직전 90일 창이 이보다 앞으로 나가면 창이 불완전하므로 ipo_mkt_90d는 결측이다
+DATA_START = date(2009, 10, 1)
 MARKET_WINDOW_DAYS = 90
 
 # Loughran and Ritter (2004) 기술업종 SIC와 KIND 업종명(한국표준산업분류)의 대응
@@ -121,11 +121,11 @@ def main() -> None:
     sample = _read("ipo_sample.csv")
     bands = {row["stock_code"]: row for row in _read("price_band.csv")}
     features = {row["stock_code"]: row for row in _read("ipo_financial_features.csv")}
-    universe = {row["stock_code"] for row in _read("ipo_universe.csv")}
+    # 신규상장 이력(ipo_history: 유니버스 기준, 2009년 10월부터 첫날 수익률)
     history = sorted(
         (date.fromisoformat(row["listing_date"]), _float(row["first_day_return"]))
-        for row in _read("first_day_returns.csv")
-        if row["stock_code"] in universe and not math.isnan(_float(row["first_day_return"]))
+        for row in _read("ipo_history.csv")
+        if not math.isnan(_float(row["first_day_return"]))
     )
     financials: dict[str, list[dict[str, str]]] = defaultdict(list)
     for record in _read("financials_standardized.csv"):

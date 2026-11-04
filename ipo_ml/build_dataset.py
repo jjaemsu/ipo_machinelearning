@@ -2,7 +2,8 @@
 
 실행: python -m ipo_ml.build_dataset  (basic_features 이후)
 입력: data/interim/ipo_sample.csv, price_band.csv, lockup.csv, ipo_basic_features.csv, ipo_financial_features.csv,
-      subscription.csv, tradable.csv, price_demand.csv, vc.csv, market_returns.csv
+      subscription.csv, tradable.csv, price_demand.csv, vc.csv, market_returns.csv,
+      market_heat.csv, firm_age.csv
 산출물: data/interim/ipo_dataset.csv
 """
 
@@ -36,6 +37,8 @@ SOURCES: list[tuple[str, list[str]]] = [
     ("price_demand.csv", ["high_price_demand"]),
     ("vc.csv", ["vc_backed"]),
     ("market_returns.csv", ["kospi_return_12m", "kosdaq_return_12m"]),
+    ("market_heat.csv", ["market_heat", "ipo_count_90d"]),
+    ("firm_age.csv", ["firm_age"]),
     ("ipo_financial_features.csv", [
         "fin_basis", "fy_year", "fy_combined", "bs_age_months", "stale_financials", "unit_inferred", "year_inferred",
         "log_bs_total_assets", "revenue_growth", "roa", "operating_margin", "debt_to_equity", "current_ratio",

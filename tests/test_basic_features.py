@@ -37,8 +37,10 @@ class BasicFeatureTests(unittest.TestCase):
         value, count = prior_market_return(date(2020, 3, 31), history)
         self.assertEqual(count, 3)
         self.assertAlmostEqual(value, 0.5)
-        # 창이 자료 시작일(2010-01-01) 앞으로 나가면 결측
-        self.assertTrue(math.isnan(prior_market_return(date(2010, 2, 1), history)[0]))
+        # 창이 수익률 이력 시작일(2009-10-01) 앞으로 나가면 결측, 안이면 계산
+        early = [(date(2009, 10, 5), 0.3), (date(2009, 12, 1), 0.1)]
+        self.assertTrue(math.isnan(prior_market_return(date(2009, 12, 20), early)[0]))
+        self.assertAlmostEqual(prior_market_return(date(2010, 1, 2), early)[0], 0.2)  # 창 2009-10-04~
 
     def test_annual_volatilities_use_same_year_assets_and_selected_basis(self) -> None:
         records = [
