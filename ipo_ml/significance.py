@@ -8,6 +8,7 @@
 - DeLong(1988) 검정(손실 분류): 같은 종목에서 두 모형의 AUC 차이를 검정한다(Sun·Xu 2014 빠른 계산).
 - 비교 대상: (1) 같은 방식·변수 묶음 안의 모든 모형 쌍(원논문 Table 5 Panel B와 같은 구성),
   (2) 같은 모형의 변수 묶음 간(B vs A, C vs B, C vs A; 같은 표본 외 종목).
+  (3) 시간 순서 방식의 한국 변수 보조 묶음(K, K2, K3) 비교(KOREAN_PAIRS).
 
 실행: python -m ipo_ml.significance
 산출물: data/processed/significance/pairwise.csv, feature_sets.csv
@@ -31,6 +32,8 @@ TASKS = ("reg", "bin")
 SCHEMES = ("time", "random")
 SETS = ("A", "B", "C")
 SET_PAIRS = (("B", "A"), ("C", "B"), ("C", "A"))
+# 보조 묶음은 시간 순서 방식으로만 추정했다
+KOREAN_PAIRS = (("K2", "A"), ("K2", "B"), ("K", "K2"), ("K3", "K2"), ("K3", "B"), ("K3", "A"))
 
 
 def newey_west_variance(d: np.ndarray, lag: int) -> float:
@@ -120,12 +123,16 @@ def run() -> tuple[pd.DataFrame, pd.DataFrame]:
     pairwise, across = [], []
     for scheme, task in itertools.product(SCHEMES, TASKS):
         tables = {s: load_predictions(scheme, task, s, listing_dates) for s in SETS}
-        for feature_set, table in tables.items():
+        for feature_set, table in tables.items():  # 모형 쌍 비교는 주 묶음 A·B·C만
             models = [c for c in table.columns if c != "y"]
             for model_a, model_b in itertools.permutations(models, 2):
                 pairwise.append({"scheme": scheme, "task": task, "set": feature_set, "model_a": model_a,
                                  "model_b": model_b, **_row(task, table, model_a, table, model_b)})
-        for set_a, set_b in SET_PAIRS:
+        pairs = SET_PAIRS
+        if scheme == "time":
+            tables.update({s: load_predictions(scheme, task, s, listing_dates) for s in ("K", "K2", "K3")})
+            pairs = SET_PAIRS + KOREAN_PAIRS
+        for set_a, set_b in pairs:
             table_a, table_b = tables[set_a], tables[set_b]
             if not table_a.index.equals(table_b.index):  # 같은 종목·같은 순서여야 짝지은 검정이 된다
                 raise ValueError(f"{scheme} {task}: 묶음 {set_a}와 {set_b}의 표본 외 종목이 다르다")

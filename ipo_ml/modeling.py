@@ -7,6 +7,7 @@
   bin  분류: 손실(첫날 수익률 <= 0) = 1, 나머지 = 0
   tri  분류: 0 = 0% 이하, 1 = 0% 초과~50% 이하, 2 = 50% 초과
 변수 묶음(feature set): A(원논문 established 한국판 12), B(A + 한국 확장 9), C(B + 재무 9)
+  보조: K(한국 공모 제도 변수 8: 수요예측·청약·배정·확약·유통·가격제한), K2(K + 최소 통제 4), K3(확약률·기관 경쟁률·일반청약 경쟁률 3개)
 
 평가 방식(scheme)
   time    시간 순서(기본): 예측 연도 t(2017~2025)마다 학습 = 2010~t-3년, 검증 = t-2~t-1년, 예측 = t년.
@@ -71,6 +72,13 @@ FEATURE_SETS["C"] = FEATURE_SETS["B"] + [
     "log_bs_total_assets", "revenue_growth", "roa", "operating_margin", "debt_to_equity", "current_ratio",
     "loss_firm", "negative_equity", "financial",
 ]
+# 한국 공모 제도에서 나오는 변수만(수요예측 결과로 정한 공모가, 경쟁률, 배정, 확약, 유통, 가격제한 제도)
+FEATURE_SETS["K"] = [
+    "price_revision", "lockup_ratio", "log_demand_ratio", "log_retail_subscription_ratio", "institution_allocation",
+    "high_price_demand", "tradable_ratio", "post_2023_price_limit",
+]
+FEATURE_SETS["K2"] = FEATURE_SETS["K"] + ["log_offer_amount", "kosdaq", "ipo_mkt_90d", "firm_age"]
+FEATURE_SETS["K3"] = ["lockup_ratio", "log_demand_ratio", "log_retail_subscription_ratio"]
 TREE_MODELS = {"rf", "xgb"}
 
 

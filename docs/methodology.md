@@ -525,6 +525,16 @@ $$IPOmkt90_i = \frac{1}{|S_i|}\sum_{j \in S_i} R_j, \qquad S_i = \{\, j : d_i - 
 ### 14.2 설명변수 묶음
 12.1절의 A(12개), B(A + 9개 = 21개), C(B + 9개 = 30개). `band_position`은 쓰지 않는다.
 
+보조 묶음(한국 공모 제도 변수의 설명력 확인용, 시간 순서 방식으로만 추정):
+
+| 묶음 | 변수 | 개수 | 정의 근거 |
+|---|---|---|---|
+| K | `price_revision`, `lockup_ratio`, `log_demand_ratio`, `log_retail_subscription_ratio`, `institution_allocation`, `high_price_demand`, `tradable_ratio`, `post_2023_price_limit` | 8 | 한국 공모 제도(수요예측으로 정한 공모가, 기관·일반 경쟁률, 배정, 의무보유 확약, 유통가능 물량, 가격제한폭 제도)에서 나오는 변수 |
+| K2 | K + `log_offer_amount`, `kosdaq`, `ipo_mkt_90d`, `firm_age` | 12 | 최소 통제(공모 규모, 시장, IPO 시장 분위기, 업력). A와 개수가 같아 같은 개수 비교가 된다 |
+| K3 | `lockup_ratio`, `log_demand_ratio`, `log_retail_subscription_ratio` | 3 | 확약률, 기관 경쟁률, 일반청약 경쟁률 |
+
+보조 묶음은 주 결과(B의 SHAP 중요도, 15절)를 본 뒤 정했으므로 사후적 선택이다. 주 결과가 아닌 보조 분석으로 보고한다. `log_retail_subscription_ratio`는 청약 마감 후에야 알 수 있으므로, K3로 청약 전에 예측할 때는 확약률과 기관 경쟁률만 쓸 수 있다.
+
 ### 14.3 평가 방식
 
 **(1) 시간 순서 방식(`time`, 기본).** 예측 연도 $t$ = 2017~2025마다 모형을 따로 만든다.
