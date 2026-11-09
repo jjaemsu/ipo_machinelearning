@@ -1,6 +1,12 @@
-# Collection modules use only the standard library; these are for notebooks, index download (market_index) and modeling (modeling.py, tests/test_modeling.py).
+# Collection modules use only the standard library; these are for notebooks, index download (market_index),
+# modeling (modeling, importance, robustness, significance, mars, strategy, paper_figures) and their tests.
 pandas>=2.0,<3
 finance-datareader>=0.9
 ipykernel>=6.0
-scikit-learn>=1.6
+# 1.8+: LogisticRegression의 벌점 방식이 l1_ratio로 정해진다(modeling의 로지스틱 Elastic Net이 이 동작에 의존).
+# 1.6~1.7에서는 penalty 기본값 'l2' 때문에 l1_ratio가 무시되어 결과가 달라진다.
+scikit-learn>=1.8
+scipy>=1.11
 xgboost>=2.0
+matplotlib>=3.8
+# MARS(ipo_ml.mars)는 R(4.x)과 CRAN 패키지 earth가 필요하다: install.packages("earth")

@@ -33,7 +33,8 @@ SCHEMES = ("time", "random")
 SETS = ("A", "B", "C")
 SET_PAIRS = (("B", "A"), ("C", "B"), ("C", "A"))
 # 보조 묶음은 시간 순서 방식으로만 추정했다
-KOREAN_PAIRS = (("K2", "A"), ("K2", "B"), ("K", "K2"), ("K3", "K2"), ("K3", "B"), ("K3", "A"))
+KOREAN_PAIRS = (("K2", "A"), ("K2", "B"), ("K", "K2"), ("K3", "K2"), ("K3", "B"), ("K3", "A"),
+                ("B", "P"), ("P", "A"))  # P = 청약 전 묶음(B - 일반청약 경쟁률)
 
 
 def newey_west_variance(d: np.ndarray, lag: int) -> float:
@@ -46,11 +47,24 @@ def newey_west_variance(d: np.ndarray, lag: int) -> float:
     return variance
 
 
+def default_lag(n: int) -> int:
+    """Newey–West 기본 시차 floor(n^(1/3))를 정수로 계산한다.
+
+    n ** (1/3)은 부동소수 오차로 세제곱수에서 1 작게 나온다(64 ** (1/3) = 3.999…).
+    """
+    lag = round(n ** (1 / 3))
+    while lag ** 3 > n:
+        lag -= 1
+    while (lag + 1) ** 3 <= n:
+        lag += 1
+    return lag
+
+
 def diebold_mariano(loss_a: np.ndarray, loss_b: np.ndarray, lag: int | None = None) -> tuple[float, float, float]:
     """(평균 손실 차이, HLN 보정 DM 통계량, 양측 p값). 입력은 시간 순으로 정렬돼 있어야 한다."""
     d = np.asarray(loss_a, float) - np.asarray(loss_b, float)
     n = len(d)
-    lag = int(np.floor(n ** (1 / 3))) if lag is None else lag
+    lag = default_lag(n) if lag is None else lag
     variance = newey_west_variance(d, lag)
     if not variance > 0:
         return float(d.mean()), np.nan, np.nan
@@ -96,6 +110,9 @@ def delong(y: np.ndarray, score_a: np.ndarray, score_b: np.ndarray) -> tuple[flo
 def load_predictions(scheme: str, task: str, feature_set: str, listing_dates: pd.Series) -> pd.DataFrame:
     """종목 x 모형 표: 회귀는 예측 수익률, 분류는 손실 확률(p1). 행은 상장일 순, 'y' 열은 실제값."""
     frame = pd.read_csv(OUTPUT / f"{scheme}_{task}_{feature_set}_predictions.csv", dtype={"stock_code": str})
+    mars = OUTPUT / "mars" / f"{scheme}_{task}_{feature_set}_predictions.csv"  # R earth로 따로 적합한 MARS(ipo_ml.mars)
+    if mars.exists():
+        frame = pd.concat([frame, pd.read_csv(mars, dtype={"stock_code": str})], ignore_index=True)
     value = "prediction" if task == "reg" else "p1"
     table = frame.pivot(index="stock_code", columns="model", values=value)
     table["y"] = frame.groupby("stock_code")["y"].first()
@@ -130,13 +147,13 @@ def run() -> tuple[pd.DataFrame, pd.DataFrame]:
                                  "model_b": model_b, **_row(task, table, model_a, table, model_b)})
         pairs = SET_PAIRS
         if scheme == "time":
-            tables.update({s: load_predictions(scheme, task, s, listing_dates) for s in ("K", "K2", "K3")})
+            tables.update({s: load_predictions(scheme, task, s, listing_dates) for s in ("K", "K2", "K3", "P")})
             pairs = SET_PAIRS + KOREAN_PAIRS
         for set_a, set_b in pairs:
             table_a, table_b = tables[set_a], tables[set_b]
             if not table_a.index.equals(table_b.index):  # 같은 종목·같은 순서여야 짝지은 검정이 된다
                 raise ValueError(f"{scheme} {task}: 묶음 {set_a}와 {set_b}의 표본 외 종목이 다르다")
-            for model in [c for c in table_a.columns if c != "y"]:
+            for model in [c for c in table_a.columns if c != "y" and c in table_b.columns]:
                 across.append({"scheme": scheme, "task": task, "model": model, "set_a": set_a, "set_b": set_b,
                                **_row(task, table_a, model, table_b, model)})
     SIGNIFICANCE.mkdir(parents=True, exist_ok=True)

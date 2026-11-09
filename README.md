@@ -55,6 +55,9 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 - `ipo_ml/modeling.py`: OLS·Elastic Net·랜덤포레스트·XGBoost·SVR·kNN·앙상블로 회귀·손실 분류·3구간 분류를 시간 순서 방식과 무작위 분할 방식으로 평가한다(pandas·scikit-learn·xgboost 필요, `docs/methodology.md` 14절).
 - `ipo_ml/importance.py`: 시간 순서 방식 XGBoost의 표본 외 SHAP, 순열 중요도, 시드 안정성과 그림(`docs/methodology.md` 15절).
 - `ipo_ml/robustness.py`: 표본·변수를 바꾼 5가지 변형으로 핵심 모형을 다시 추정한다(`docs/methodology.md` 16절).
+- `ipo_ml/mars.py`·`ipo_ml/r/mars.R`: 원논문의 MARS를 R `earth` 패키지로 같은 분할·전처리·지표로 적합한다(R과 `install.packages("earth")` 필요, `docs/methodology.md` 14.4절).
+- `ipo_ml/strategy.py`: 손실 예측으로 청약을 거를 때 피한 손실·놓친 수익·순효과(원논문 Table 8 대응, 18절). 묶음 A·P(청약 전: B − 일반청약 경쟁률)·B를 각각 `python -m ipo_ml.strategy A|P|B`로 돌린다.
+- `ipo_ml/paper_figures.py`: 논문 그림(`docs/figures/`)과 표(연도별 수익률, 변수군별 SHAP 비중)를 다시 만든다(19절).
 - `ipo_ml/significance.py`: 저장된 표본 외 예측값으로 모형 간·변수 묶음 간 Diebold–Mariano 검정(회귀 제곱오차, 분류 Brier)과 DeLong AUC 검정을 한다(`docs/methodology.md` 17절).
 - `ipo_ml/build_dataset.py`: 모형용 파일을 종목코드로 합쳐 IPO당 1행 `ipo_dataset.csv`를 만든다(열 정의는 `docs/methodology.md` 10절). 실행: `python -m ipo_ml.build_dataset`
 - `ipo_ml/lockup.py`: 최종 투자설명서의 의무보유 확약 신청내역에서 확약률(신청 기준)을 만들고 원문 비율과 대조한다(`lockup.csv`). 실행: `python -m ipo_ml.lockup`
@@ -85,7 +88,7 @@ Colak, Fu, Hasan (2025), "Predicting IPO first-day returns: Evidence from machin
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs` → `financials` → `price_band` → `lockup` → `ipo_history` → `basic_features` → `subscription` → `tradable` → `price_demand` → `vc` → `market_index` → `firm_age` → `build_dataset` → `modeling` → `importance` → `robustness` → `significance`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 942건이다. 변수 계산식·출처·시점 규칙·원논문과의 차이는 [docs/methodology.md](docs/methodology.md)에 정리한다(논문 방법론 작성용).
+수집 순서는 `kind_listings` → `dart_filings` → `kind_prices` → `build_sample` → `validate_outputs` → `financials` → `price_band` → `lockup` → `ipo_history` → `basic_features` → `subscription` → `tradable` → `price_demand` → `vc` → `market_index` → `firm_age` → `build_dataset` → `modeling` → `mars` → `robustness` → `importance` → `significance` → `strategy` → `paper_figures`이다. 현재 유니버스 970건, 결측 제거 후 모형 표본 942건이다. 변수 계산식·출처·시점 규칙·원논문과의 차이는 [docs/methodology.md](docs/methodology.md)에 정리한다(논문 방법론 작성용).
 
 재무 변수 선택 규칙(`ipo_ml/financials.py`, 모든 값은 상장 전 마지막 투자설명서 요약재무에서 온다):
 - 기준: 연간 손익이 있는 기준 중 최신 재무상태표 시점이 더 최근인 연결/별도를 쓴다(같으면 손익 연도가 최근인 기준, 그것도 같으면 연결). 한 IPO 안에서는 한 기준만 쓴다(`fin_basis`).

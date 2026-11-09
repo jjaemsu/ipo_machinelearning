@@ -3,10 +3,18 @@ import unittest
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
-from ipo_ml.significance import delong, diebold_mariano, newey_west_variance
+from ipo_ml.significance import default_lag, delong, diebold_mariano, newey_west_variance
 
 
 class DieboldMarianoTests(unittest.TestCase):
+    def test_default_lag_is_exact_integer_cube_root(self) -> None:
+        # 세제곱수에서 n ** (1/3)의 부동소수 오차로 1 작게 나오던 문제
+        for n, expected in [(1, 1), (7, 1), (8, 2), (63, 3), (64, 4), (125, 5), (215, 5), (216, 6), (602, 8), (729, 9)]:
+            self.assertEqual(default_lag(n), expected, n)
+        rng = np.random.default_rng(3)
+        a, b = rng.normal(size=64) ** 2, rng.normal(size=64) ** 2
+        self.assertEqual(diebold_mariano(a, b), diebold_mariano(a, b, lag=4))
+
     def test_no_lag_matches_simple_t_statistic(self) -> None:
         rng = np.random.default_rng(0)
         a, b = rng.normal(1.0, 1.0, 200) ** 2, rng.normal(0.0, 1.0, 200) ** 2
