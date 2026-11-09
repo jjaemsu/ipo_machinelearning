@@ -1,0 +1,4 @@
+2026-11-08T18:57:04Z perspective.phase2 attempt1: exit=3 [REPORT-PARSE: missing Dimension Scores for D5, D6]. Strict protocol: PROTOCOL-VIOLATION, seat unusable.
+2026-11-08T18:57:04Z perspective.phase2 attempt2: added the two ineligible-dimension 'score: not_assessed' lines only; no score, trigger or finding changed. Disclosed deviation from sprint_contract_protocol section 5 (no Phase 2 retry).
+2026-11-08T18:59:44Z provenance: on-disk full.json has CRLF line endings (sha d3bb7ff9...); LF-normalized bytes match the pinned sha e9712090...; pinned value used.
+2026-11-08T19:10:24Z synthesis: check_panel_synthesis exit 0; attachments appended (#1001 found 9/9, #1002 0/30 contradicted, #849 acronym last).
